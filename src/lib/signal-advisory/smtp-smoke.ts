@@ -1,7 +1,10 @@
 import type { SendMailOptions } from "nodemailer";
+import { STRATEGY_VERSION } from "../config/constants.ts";
+import { loadCompletedCycleReturn } from "./completed-cycle-return.ts";
 
 import {
   createDefaultTransport,
+  assertEmailEnvironment,
   getTradePulseFrom,
   getSmtpConfiguration,
   type SignalEmailTransport,
@@ -18,11 +21,13 @@ export type SmtpSmokeSendResult = Readonly<{
 type SmtpSmokeOptions = Readonly<{
   configuration?: SmtpConfiguration;
   transport?: SignalEmailTransport;
+  loadPerformance?: typeof loadCompletedCycleReturn;
 }>;
 
 export async function sendSmtpSmokeEmail(
   options: SmtpSmokeOptions = {},
 ): Promise<SmtpSmokeSendResult> {
+  assertEmailEnvironment();
   const configuredRecipient = options.configuration?.to ?? process.env.ALERT_EMAIL_TO;
   if (configuredRecipient !== SMTP_SMOKE_RECIPIENT) {
     throw Object.assign(
@@ -34,6 +39,9 @@ export async function sendSmtpSmokeEmail(
   const configuration = options.configuration ?? getSmtpConfiguration();
   const from = getTradePulseFrom(configuration);
   const transport = options.transport ?? createDefaultTransport(configuration);
+  const performance = await (options.loadPerformance ?? loadCompletedCycleReturn)(STRATEGY_VERSION, new Date().toISOString());
+  if (performance.status !== "AVAILABLE") throw new Error("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
+  const rate = new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(performance.rate);
   const mail: SendMailOptions = {
     from,
     to: configuration.to,
@@ -42,6 +50,10 @@ export async function sendSmtpSmokeEmail(
       "TradePulse 模拟邮件测试",
       "",
       "这是一封系统邮件发送验证，不是真实交易信号。",
+      `策略模型：4H趋势＋1H回踩突破（${STRATEGY_VERSION}）`,
+      `此策略模型已完成周期理论复合收益：${rate}`,
+      `已完成 ${performance.cycles} 个周期；截至 ${performance.asOf}（UTC）。`,
+      "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
       "",
       "如果你收到本邮件，说明 Production Gmail SMTP 配置和 QQ 收件链路正常。",
       "",

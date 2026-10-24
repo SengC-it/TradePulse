@@ -1,0 +1,14 @@
+.git
+.github
+.next
+.tmp
+.vercel
+.env*
+node_modules
+tests
+docs
+scripts
+supabase
+*.tsbuildinfo
+*.log
+*.md

@@ -53,6 +53,7 @@ describe("SMTP smoke sender", () => {
       sendSmtpSmokeEmail({
         configuration: SMTP_CONFIGURATION,
         transport: { sendMail },
+        loadPerformance: async () => ({ status: "AVAILABLE", strategyVersion: "baseline-001", rate: -0.3741, cycles: 273, asOf: "2026-10-24T04:30:00Z" }),
       }),
     ).resolves.toEqual({ emailMessageId: "<smtp-smoke-message-id>" });
 
@@ -67,6 +68,9 @@ describe("SMTP smoke sender", () => {
       text: expect.stringContaining("这是一封系统邮件发送验证，不是真实交易信号。"),
     });
     expect(sendMail.mock.calls[0]?.[0].text).toContain("系统不会自动下单。");
+    expect(sendMail.mock.calls[0]?.[0].text).toContain("策略模型：4H趋势＋1H回踩突破（baseline-001）");
+    expect(sendMail.mock.calls[0]?.[0].text).toContain("此策略模型已完成周期理论复合收益：-37.41%");
+    expect(sendMail.mock.calls[0]?.[0].text).toContain("已完成 273 个周期");
   });
 
   it("fails closed before sendMail when the recipient is not approved", async () => {
@@ -76,6 +80,7 @@ describe("SMTP smoke sender", () => {
       sendSmtpSmokeEmail({
         configuration: { ...SMTP_CONFIGURATION, to: "zunxian.chi@gmail.com" },
         transport: { sendMail },
+          loadPerformance: async () => ({ status: "AVAILABLE", strategyVersion: "baseline-001", rate: -0.3741, cycles: 273, asOf: "2026-10-24T04:30:00Z" }),
       }),
     ).rejects.toMatchObject({ code: SMTP_SMOKE_RECIPIENT_MISMATCH });
 
@@ -106,6 +111,7 @@ describe("SMTP smoke sender", () => {
         await sendSmtpSmokeEmail({
           configuration: sendConfiguration,
           transport: { sendMail },
+        loadPerformance: async () => ({ status: "AVAILABLE", strategyVersion: "baseline-001", rate: -0.3741, cycles: 273, asOf: "2026-10-24T04:30:00Z" }),
         });
 
         expect(sendMail.mock.calls[0]?.[0].from).toEqual({
