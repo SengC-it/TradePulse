@@ -2,6 +2,7 @@ import nodemailer from "nodemailer";
 import type { SendMailOptions, Transporter } from "nodemailer";
 
 import type { SignalAdvisory } from "./types.ts";
+import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
 
 export type SignalEmailTransport = Pick<Transporter, "sendMail">;
 
@@ -134,8 +135,15 @@ function displayTime(value: string): string {
   return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
-export function renderSignalAdvisoryEmail(advisory: SignalAdvisory): RenderedSignalEmail {
+export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn): RenderedSignalEmail {
   const direction = displayDirection(advisory.direction);
+  const performance = completedCycleReturn?.status === "AVAILABLE"
+    && completedCycleReturn.strategyVersion === advisory.strategyVersion
+    && Number.isFinite(completedCycleReturn.rate) && completedCycleReturn.rate >= -1
+    ? completedCycleReturn : null;
+  const returnText = performance
+    ? new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(performance.rate)
+    : completedCycleReturn?.status === "NO_COMPLETED_CYCLES" ? "暂无已完成周期" : "暂不可用";
 
   return {
     subject: `【Trade Pulse】${advisory.symbol} ${direction}｜${displayScore(advisory.score)}分`,
@@ -144,12 +152,16 @@ export function renderSignalAdvisoryEmail(advisory: SignalAdvisory): RenderedSig
       "",
       `币种：${displaySymbol(advisory.symbol)}`,
       `方向：${direction}`,
+      `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
       `信号时间：${displayTime(advisory.signalTime)}`,
       `当前价格：${displayPrice(advisory.currentReferencePrice)}`,
       `参考进场：${displayPrice(advisory.suggestedEntryReference)}`,
       `止损：${displayPrice(advisory.stopLoss)}`,
       `止盈：${displayPrice(advisory.takeProfit)}`,
       `信号强度：${displayScore(advisory.score)}分`,
+      `此策略模型已完成周期理论复合收益：${returnText}`,
+      ...(performance ? [`统计范围：${advisory.strategyVersion} 全部币种及多空，已完成 ${performance.cycles} 个周期；截至 ${new Date(performance.asOf).toISOString()}（UTC）`] : []),
+      "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
       `有效至：${displayTime(advisory.signalValidUntil)}`,
       "",
       "仅供参考，请自行决定是否交易。",
@@ -158,7 +170,14 @@ export function renderSignalAdvisoryEmail(advisory: SignalAdvisory): RenderedSig
   };
 }
 
+export function assertEmailEnvironment(): void {
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
+    throw new SmtpConfigurationError("EMAIL_ENVIRONMENT_BLOCKED");
+  }
+}
+
 export function createDefaultTransport(configuration: SmtpConfiguration): SignalEmailTransport {
+  assertEmailEnvironment();
   return nodemailer.createTransport({
     host: configuration.host,
     port: configuration.port,
@@ -176,12 +195,14 @@ export async function sendSignalEmail(
   options: Readonly<{
     transport?: SignalEmailTransport;
     configuration?: SmtpConfiguration;
+    completedCycleReturn?: CompletedCycleReturn;
   }> = {},
 ): Promise<{ emailMessageId: string }> {
+  assertEmailEnvironment();
   const configuration = options.configuration ?? getSmtpConfiguration();
   const from = getTradePulseFrom(configuration);
   const transport = options.transport ?? createDefaultTransport(configuration);
-  const rendered = renderSignalAdvisoryEmail(advisory);
+  const rendered = renderSignalAdvisoryEmail(advisory, options.completedCycleReturn);
   const mail: SendMailOptions = {
     from,
     to: configuration.to,

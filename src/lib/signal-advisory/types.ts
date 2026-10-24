@@ -1,5 +1,6 @@
 import type { ResearchSymbol } from "../config/constants.ts";
 import type { MarketSnapshot } from "../market-data/types.ts";
+import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
 import type { SignalEvaluationRecord } from "./evaluations.ts";
 
 export type { SignalEvaluationRecord } from "./evaluations.ts";
@@ -111,7 +112,8 @@ export type SignalAdvisoryScanDependencies = Readonly<{
     getMarketSnapshot(): Promise<MarketSnapshot>;
   };
   store: SignalAdvisoryStore;
-  sendSignalEmail(advisory: SignalAdvisory): Promise<{ emailMessageId: string }>;
+  loadCompletedCycleReturn?(strategyVersion: string, asOf: string): Promise<CompletedCycleReturn>;
+  sendSignalEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn): Promise<{ emailMessageId: string }>;
   now?: () => number;
   recipient: string;
 }>;

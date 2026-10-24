@@ -9,6 +9,8 @@ import { sendSignalEmail, SmtpConfigurationError } from "./email.ts";
 import { buildDeterministicSignalId } from "./identity.ts";
 import { mapStrategyEvaluations } from "./evaluations.ts";
 import { createSignalAdvisoryStore } from "./store.ts";
+import { loadCompletedCycleReturn, type CompletedCycleReturn } from "./completed-cycle-return.ts";
+import { assertEmailEnvironment } from "./email.ts";
 import type {
   SignalAdvisory,
   SignalAdvisoryScanDependencies,
@@ -355,6 +357,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
   });
   signalsGenerated = advisories.length;
 
+  let completedCycleReturn: CompletedCycleReturn | undefined;
   for (const advisory of advisories) {
     try {
       const claim = await dependencies.store.claimSignal(advisory, begin.scanId, nowIso);
@@ -363,8 +366,24 @@ export async function runSignalAdvisoryScan(input: Readonly<{
         continue;
       }
 
+      if (!completedCycleReturn) {
+        try {
+          completedCycleReturn = await dependencies.loadCompletedCycleReturn?.(advisory.strategyVersion, new Date(now()).toISOString())
+            ?? { status: "UNAVAILABLE" };
+        } catch {
+          completedCycleReturn = { status: "UNAVAILABLE" };
+          errors.push("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
+        }
+      }
+      if (now() >= Date.parse(advisory.signalValidUntil)) {
+        signalsSkipped += 1;
+        errors.push("ADVISORY_EXPIRED_BEFORE_SEND");
+        await dependencies.store.markSignalFailed({ signalId: advisory.signalId, failedAt: new Date(now()).toISOString(), failureReason: "ADVISORY_EXPIRED_BEFORE_SEND" });
+        continue;
+      }
+
       try {
-        const delivery = await dependencies.sendSignalEmail(advisory);
+        const delivery = await dependencies.sendSignalEmail(advisory, completedCycleReturn);
         await dependencies.store.markSignalSent({
           signalId: advisory.signalId,
           sentAt: new Date(now()).toISOString(),
@@ -446,6 +465,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
 }
 
 export function createDefaultSignalAdvisoryScanDependencies(): SignalAdvisoryScanDependencies {
+  assertEmailEnvironment();
   const recipient = process.env.ALERT_EMAIL_TO;
   if (!recipient) {
     throw new Error("ALERT_EMAIL_TO is required for signal advisory scans.");
@@ -454,7 +474,8 @@ export function createDefaultSignalAdvisoryScanDependencies(): SignalAdvisorySca
   return {
     marketData: new BinanceMarketDataProvider(),
     store: createSignalAdvisoryStore(),
-    sendSignalEmail: (advisory) => sendSignalEmail(advisory),
+    loadCompletedCycleReturn,
+    sendSignalEmail: (advisory, completedCycleReturn) => sendSignalEmail(advisory, { completedCycleReturn }),
     recipient,
   };
 }
