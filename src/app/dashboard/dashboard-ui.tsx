@@ -97,7 +97,7 @@ export function AdvisoryTable(props: Readonly<{ rows: readonly (import("@/lib/da
             <th>止损</th>
             <th>止盈</th>
             <th>{props.review ? "复盘状态" : "邮件状态"}</th>
-            {props.review ? <><th>入场时间</th><th>退出时间</th><th>退出参考</th><th>最近检查</th><th>结果 R</th><th>复盘说明</th></> : <th>发送时间</th>}
+            {props.review ? <><th>入场时间</th><th>退出时间</th><th>退出参考</th><th>最近检查</th><th>结果 R</th><th>复盘说明</th></> : <><th>发送时间</th><th>人工记录</th></>}
           </tr>
         </thead>
         <tbody>
@@ -111,8 +111,9 @@ export function AdvisoryTable(props: Readonly<{ rows: readonly (import("@/lib/da
               <td>{formatNumber(row.suggestedEntryReference, 8)}</td>
               <td>{formatNumber(row.stopLoss, 8)}</td>
               <td>{formatNumber(row.takeProfit, 8)}</td>
-              <td>{props.review && "reviewStatus" in row ? <StatusBadge title={row.reviewReason ?? undefined} tone={row.reviewStatus === "TP" ? "success" : row.reviewStatus === "SL" || row.reviewStatus === "AMBIGUOUS" ? "danger" : "neutral"}>{reviewStatusLabel(row.reviewStatus)}</StatusBadge> : row.deliveryStatus === "SENT" ? <StatusBadge tone="success">已发送</StatusBadge> : row.deliveryStatus === "FAILED" ? <StatusBadge tone="danger">发送失败</StatusBadge> : <StatusBadge tone="warning">待发送</StatusBadge>}</td>
+              <td>{props.review && "reviewStatus" in row ? <StatusBadge title={row.reviewReason ?? undefined} tone={row.reviewStatus === "TP" ? "success" : row.reviewStatus === "SL" || row.reviewStatus === "AMBIGUOUS" ? "danger" : "neutral"}>{reviewStatusLabel(row.reviewStatus)}</StatusBadge> : row.deliveryStatus === "SENT" ? <StatusBadge tone="success">已发送</StatusBadge> : row.deliveryStatus === "UNKNOWN" ? <StatusBadge tone="warning" title="可能已发送，暂停自动重发，请核对邮箱">投递结果未知</StatusBadge> : row.deliveryStatus === "FAILED" ? <StatusBadge tone="danger">发送失败</StatusBadge> : <StatusBadge tone="warning">待发送</StatusBadge>}</td>
               {props.review && "reviewStatus" in row ? <><td>{formatDateTime(row.entryCandleTime)}</td><td>{formatDateTime(row.exitCandleTime)}</td><td>{formatNumber(row.exitReference, 8)}</td><td>{formatDateTime(row.lastEvaluatedCandleTime)}</td><td>{formatR(row.resultR)}</td><td>{row.reviewReason ?? "—"}</td></> : <td>{formatDateTime(row.sentAt)}</td>}
+              {!props.review && <td>{row.deliveryStatus === "SENT" ? <a href={`/dashboard/signals/${row.signalId}/feedback`}>记录反馈</a> : "—"}</td>}
             </tr>
           ))}
         </tbody>
@@ -145,15 +146,22 @@ export function ReviewMetricGrid(props: Readonly<{ metrics: import("@/lib/dashbo
     return <EmptyState title="暂无已结算 TP / SL 复盘样本" detail="策略盈利能力尚未验证，不根据信号数量推算收益。" />;
   }
   return (
-    <div className="metric-grid compact-grid">
-      <MetricCard label="已复盘信号" value={String(metrics.reviewedSignals)} />
-      <MetricCard label="盈利次数" value={String(metrics.wins)} tone="positive" />
-      <MetricCard label="亏损次数" value={String(metrics.losses)} tone="warning" />
-      <MetricCard label="胜率" value={formatPercent(metrics.winRate)} />
-      <MetricCard label="累计 R" value={formatR(metrics.cumulativeR)} tone={metrics.cumulativeR !== null && metrics.cumulativeR >= 0 ? "positive" : "warning"} />
-      <MetricCard label="平均 R" value={formatR(metrics.averageR)} />
-      <MetricCard label="Profit Factor" value={metrics.profitFactor === Number.POSITIVE_INFINITY ? "∞" : formatNumber(metrics.profitFactor)} />
-      <MetricCard label="最大回撤 R" value={formatR(metrics.maxDrawdownR)} tone="warning" />
-    </div>
+    <>
+      <p className="section-note">仅统计已结算 TP / SL 的理论参考结果；未扣手续费、滑点和资金费，也不模拟跳价成交。累计 R 与最大回落均不是账户收益或账户回撤。</p>
+      <div className="metric-grid compact-grid">
+        <MetricCard label="已结算信号" value={String(metrics.reviewedSignals)} />
+        <MetricCard label="理论止盈次数" value={String(metrics.wins)} tone="positive" />
+        <MetricCard label="理论止损次数" value={String(metrics.losses)} tone="warning" />
+        <MetricCard label="参考胜率" value={formatPercent(metrics.winRate)} />
+        <MetricCard label="累计理论 R" value={formatR(metrics.cumulativeR)} tone={metrics.cumulativeR !== null && metrics.cumulativeR >= 0 ? "positive" : "warning"} />
+        <MetricCard label="平均理论 R" value={formatR(metrics.averageR)} />
+        <MetricCard label="理论盈利因子" value={metrics.profitFactor === Number.POSITIVE_INFINITY ? "∞" : formatNumber(metrics.profitFactor)} />
+        <MetricCard label="理论最大回落 R" value={formatR(metrics.maxDrawdownR)} detail="同一退出分钟合并" tone="warning" />
+      </div>
+    </>
   );
+}
+
+export function ReviewStateSummary(props: Readonly<{ total: number; counts: Readonly<Record<import("@/lib/dashboard/types").DashboardReviewStatus, number>> }>) {
+  return <p className="section-note">已发送 {props.total} 条：{Object.entries(props.counts).map(([status, count]) => `${reviewStatusLabel(status as import("@/lib/dashboard/types").DashboardReviewStatus)} ${count}`).join(" · ")}。未完成样本不推算收益。</p>;
 }

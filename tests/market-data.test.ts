@@ -99,6 +99,15 @@ describe("M1 candle normalization and validation", () => {
     });
   });
 
+  it.each(["1h", "4h"] as const)("rejects an early %s candle close", timeframe => {
+    const rows = makeRawKlines(timeframe, REQUIRED_CLOSED_CANDLES);
+    rows[100][6] = Number(rows[100][6]) - 60_000;
+    const candles = parseBinanceKlines(rows, "BTCUSDT", timeframe);
+    expectMarketDataError(() => buildClosedCandleDataset({
+      timeframe, symbol: "BTCUSDT", candles, serverTime: SERVER_TIME,
+    }), "INVALID_TIMESTAMP");
+  });
+
   it("filters a forming candle and returns exactly the latest 250 closed candles", () => {
     const intervalMs = INTERVAL_MS["1h"];
     const expectedLatestOpenTime = SERVER_TIME - intervalMs;

@@ -15,6 +15,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "market:smoke": "node --experimental-strip-types --no-warnings scripts/market-smoke.ts",
+    "research:manual-delay": "node --experimental-strip-types --no-warnings scripts/shadow-review.ts",
+    "research:compare-rank": "node scripts/shadow-compare.mjs",
     "backtest:run": "node --experimental-strip-types --no-warnings scripts/backtest-run.ts",
     "research:m3h:capture-control": "node --experimental-strip-types --no-warnings scripts/m3-h-capture-control.ts",
     "research:m3h:derive-evidence": "node --experimental-strip-types --no-warnings scripts/m3-h-derive-evidence.ts",

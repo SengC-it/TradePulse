@@ -5,6 +5,7 @@ import { loadCompletedCycleReturn } from "./completed-cycle-return.ts";
 import {
   createDefaultTransport,
   assertEmailEnvironment,
+  sendMailWithDeadline,
   getTradePulseFrom,
   getSmtpConfiguration,
   type SignalEmailTransport,
@@ -60,7 +61,7 @@ export async function sendSmtpSmokeEmail(
       "系统不会自动下单。",
     ].join("\n"),
   };
-  const result = await transport.sendMail(mail);
+  const result = await sendMailWithDeadline(transport, mail);
   const emailMessageId = typeof result.messageId === "string" ? result.messageId.trim() : "";
 
   if (!emailMessageId) {

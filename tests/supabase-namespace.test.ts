@@ -72,11 +72,14 @@ describe("TradePulse Supabase namespace collision guard", () => {
     expect(runtimeStore).not.toContain('.rpc("retry_signal_advisory"');
   });
 
-  it("keeps runtime relations and the retry RPC in the tp namespace", () => {
-    for (const table of ["tp_scan_runs", "tp_signal_advisories", "tp_signal_evaluations", "tp_system_events"]) {
+  it("keeps runtime relations and fenced delivery RPCs in the tp namespace", () => {
+    for (const table of ["tp_scan_runs", "tp_signal_advisories", "tp_signal_evaluations", "tp_system_events", "tp_advisory_snapshots"]) {
       expect(runtimeStore).toContain(`.from("${table}")`);
     }
-    expect(runtimeStore).toContain('.rpc("tp_retry_signal_advisory"');
+    for (const rpc of ["tp_begin_advisory_scan", "tp_claim_advisory", "tp_start_advisory_delivery"]) {
+      expect(runtimeStore).toContain(`.rpc("${rpc}"`);
+    }
+    expect(runtimeStore).not.toContain('.rpc("tp_retry_signal_advisory"');
     expect(migrationSql).toContain("public.tp_retry_signal_advisory");
     expect(migrationSql).toContain("revoke all on table public.tp_signal_advisories from anon, authenticated");
     expect(migrationSql).toContain("grant select, insert, update, delete on table public.tp_signal_advisories to service_role");

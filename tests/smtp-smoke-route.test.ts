@@ -8,7 +8,8 @@ import {
   sendSmtpSmokeEmail,
 } from "@/lib/signal-advisory/smtp-smoke";
 import { getSmtpConfiguration } from "@/lib/signal-advisory/email";
-import { GET, handlePost } from "@/app/api/diagnostics/smtp-smoke/route";
+import { GET } from "@/app/api/diagnostics/smtp-smoke/route";
+import { handlePost } from "@/app/api/diagnostics/smtp-smoke/handler";
 
 const SECRET = "smtp-smoke-test-secret";
 const SMTP_CONFIGURATION = {
@@ -243,7 +244,7 @@ describe("SMTP smoke route", () => {
 
   it("has no signal scan or database-store dependency", () => {
     const routeSource = readFileSync(
-      new URL("../src/app/api/diagnostics/smtp-smoke/route.ts", import.meta.url),
+      new URL("../src/app/api/diagnostics/smtp-smoke/handler.ts", import.meta.url),
       "utf8",
     );
     const senderSource = readFileSync(

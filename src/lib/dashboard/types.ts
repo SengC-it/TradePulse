@@ -103,15 +103,20 @@ export type DashboardBacktestSummary = Readonly<{
 }>;
 
 export type DashboardOverview = Readonly<{
-  systemStatus: "正常" | "需关注" | "暂无数据";
+  systemStatus: "正常" | "扫描中" | "需关注" | "暂无数据";
   currentStrategy: string;
   latestScanTime: string | null;
-  dataStatus: "正常" | "部分完成" | "失败" | "暂无数据";
+  latestSuccessfulScanTime: string | null;
+  dataStatus: "正常" | "运行中" | "已过期" | "部分完成" | "失败" | "暂无数据";
   todayScans: number;
   todayEvaluations: number;
   todayFormalSignals: number;
   todaySentEmails: number;
   pendingReviews: number;
+  totalSentAdvisories: number;
+  unknownDeliveries: number;
+  missingScanHours: number;
+  reviewStateCounts: Readonly<Record<DashboardReviewStatus, number>>;
   reviewMetrics: ReviewMetrics;
   latestEvent: Readonly<{
     eventTime: string;

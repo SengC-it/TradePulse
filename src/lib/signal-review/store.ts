@@ -1,5 +1,6 @@
 import { RESEARCH_SYMBOLS, type ResearchSymbol } from "../config/constants.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
+import { readCompleteRange } from "../supabase/read-pages.ts";
 
 import { DAILY_REVIEW_VERSION, type ReviewAdvisory, type ReviewState, type SignalReviewStore } from "./types.ts";
 
@@ -151,18 +152,17 @@ export class SupabaseSignalReviewStore implements SignalReviewStore {
   }
 
   async loadSentAdvisories(): Promise<readonly ReviewAdvisory[]> {
-    const result = await this.client
+    const result = await readCompleteRange((offset, size) => this.client
       .from("tp_signal_advisories")
       .select(
         "signal_id,symbol,direction,strategy_version,signal_time,signal_valid_until,sent_at,suggested_entry_reference,stop_loss,take_profit",
+        { count: "exact" },
       )
       .eq("delivery_status", "SENT")
       .not("sent_at", "is", null)
-      .order("signal_time", { ascending: true });
-    if (result.error) {
-      throw persistenceError("loadSentAdvisories", result.error);
-    }
-    return Object.freeze((result.data ?? []).map((row: Record<string, unknown>) => reviewAdvisory(row)));
+      .order("signal_id", { ascending: true })
+      .range(offset, offset + size - 1));
+    return Object.freeze(result.rows.map((row: Record<string, unknown>) => reviewAdvisory(row)));
   }
 
   async ensureReviewRows(advisories: readonly ReviewAdvisory[]): Promise<number> {
@@ -187,15 +187,13 @@ export class SupabaseSignalReviewStore implements SignalReviewStore {
   }
 
   async loadActiveReviews(): Promise<readonly ReviewState[]> {
-    const result = await this.client
+    const result = await readCompleteRange((offset, size) => this.client
       .from("tp_advisory_reviews")
-      .select(REVIEW_STATE_SELECT)
+      .select(REVIEW_STATE_SELECT, { count: "exact" })
       .in("status", [...REVIEW_STATUSES])
-      .order("updated_at", { ascending: true });
-    if (result.error) {
-      throw persistenceError("loadActiveReviews", result.error);
-    }
-    return Object.freeze((result.data ?? []).map((row: Record<string, unknown>) => reviewState(row)));
+      .order("signal_id", { ascending: true })
+      .range(offset, offset + size - 1));
+    return Object.freeze(result.rows.map((row: Record<string, unknown>) => reviewState(row)));
   }
 
   async saveReviewState(state: ReviewState, updatedAt: string): Promise<void> {

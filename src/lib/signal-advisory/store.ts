@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { AdvisorySnapshot } from "./snapshot.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
 import { STRATEGY_VERSION } from "../config/constants.ts";
 import type {
@@ -10,8 +12,6 @@ import type {
   SignalClaimResult,
   SystemEventInput,
 } from "./types.ts";
-
-const SCAN_LEASE_MS = 10 * 60 * 1000;
 
 type SupabaseLikeClient = ReturnType<typeof createSupabaseAdminClient>;
 
@@ -26,6 +26,7 @@ function advisoryRow(advisory: SignalAdvisory, scanId: string, now: string) {
     direction: advisory.direction,
     strategy_id: advisory.strategyId,
     strategy_version: advisory.strategyVersion,
+    strategy_snapshot_id: advisory.strategySnapshotId,
     signal_time: advisory.signalTime,
     signal_valid_until: advisory.signalValidUntil,
     current_reference_price: advisory.currentReferencePrice,
@@ -53,70 +54,23 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
     scheduledFor: string;
     now: string;
   }): Promise<ScanRunBeginResult> {
-    const nowMs = new Date(input.now).getTime();
-    const leaseExpiresAt = new Date(nowMs + SCAN_LEASE_MS).toISOString();
-    const inserted = await this.client
-      .from("tp_scan_runs")
-      .insert({
-        run_key: input.runKey,
-        scheduled_for: input.scheduledFor,
-        started_at: input.now,
-        last_attempt_at: input.now,
-        lease_expires_at: leaseExpiresAt,
-        attempt_count: 1,
-        status: "RUNNING",
-      })
-      .select("id")
-      .maybeSingle();
-
-    if (!inserted.error && inserted.data?.id) {
-      return { action: "RUN", scanId: inserted.data.id };
+    // Recover ambiguous crashed sends in a separate transaction, before taking scan locks.
+    const recovered = await this.client.from("tp_signal_advisories")
+      .update({ delivery_status: "UNKNOWN", failure_reason: "DELIVERY_LEASE_EXPIRED_AFTER_START" })
+      .eq("delivery_status", "PENDING").not("delivery_started_at", "is", null)
+      .lte("delivery_lease_expires_at", input.now);
+    if (recovered.error) throw persistenceError("recoverDelivery", recovered.error);
+    const executionToken = randomUUID();
+    const result = await this.client.rpc("tp_begin_advisory_scan", {
+      p_run_key: input.runKey, p_scheduled_for: input.scheduledFor, p_now: input.now, p_token: executionToken,
+    });
+    if (result.error) throw persistenceError("beginScanRun", result.error);
+    const row = result.data as ScanRunBeginResult | null;
+    if (!row?.scanId || !["RUN", "SKIP_COMPLETED", "SKIP_IN_PROGRESS"].includes(row.action)
+      || (row.action === "RUN" && row.executionToken !== executionToken)) {
+      throw persistenceError("beginScanRun", { code: "INVALID_SCAN_RESULT" });
     }
-
-    if (inserted.error?.code !== "23505") {
-      throw persistenceError("beginScanRun", inserted.error ?? { code: "NO_SCAN_ID" });
-    }
-
-    const existing = await this.client
-      .from("tp_scan_runs")
-      .select("id,status,lease_expires_at,attempt_count")
-      .eq("run_key", input.runKey)
-      .maybeSingle();
-
-    if (existing.error || !existing.data?.id) {
-      throw persistenceError("readScanRun", existing.error ?? { code: "SCAN_RUN_NOT_FOUND" });
-    }
-
-    const existingLease = existing.data.lease_expires_at
-      ? new Date(existing.data.lease_expires_at).getTime()
-      : 0;
-    if (existing.data.status === "SUCCEEDED") {
-      return { action: "SKIP_COMPLETED", scanId: existing.data.id };
-    }
-    if (existing.data.status === "RUNNING" && existingLease > nowMs) {
-      return { action: "SKIP_IN_PROGRESS", scanId: existing.data.id };
-    }
-
-    const retry = await this.client
-      .from("tp_scan_runs")
-      .update({
-        status: "RUNNING",
-        started_at: input.now,
-        last_attempt_at: input.now,
-        lease_expires_at: leaseExpiresAt,
-        attempt_count: (existing.data.attempt_count ?? 0) + 1,
-        completed_at: null,
-        error_code: null,
-        error_message: null,
-      })
-      .eq("id", existing.data.id)
-      .neq("status", "SUCCEEDED");
-
-    if (retry.error) {
-      throw persistenceError("retryScanRun", retry.error);
-    }
-
-    return { action: "RUN", scanId: existing.data.id };
+    return row;
   }
 
   async completeScanRun(input: ScanRunCompletion): Promise<void> {
@@ -134,80 +88,65 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
         error_code: input.errorCode ?? null,
         error_message: input.errorMessage ?? null,
       })
-      .eq("id", input.scanId);
+      .eq("id", input.scanId).eq("execution_token", input.executionToken)
+      .eq("status", "RUNNING").gt("lease_expires_at", input.completedAt).select("id").maybeSingle();
 
-    if (result.error) {
-      throw persistenceError("completeScanRun", result.error);
+    if (result.error || !result.data) {
+      throw persistenceError("completeScanRun", result.error ?? { code: "SCAN_OWNERSHIP_LOST" });
     }
   }
 
-  async claimSignal(advisory: SignalAdvisory, scanId: string, now: string): Promise<SignalClaimResult> {
-    const result = await this.client.from("tp_signal_advisories").insert(advisoryRow(advisory, scanId, now));
-    if (!result.error) {
-      return "CLAIMED";
-    }
-    if (result.error.code !== "23505") {
-      throw persistenceError("claimSignal", result.error);
-    }
+  async persistStrategySnapshot(snapshot: AdvisorySnapshot): Promise<void> {
+    const result = await this.client.from("tp_advisory_snapshots").upsert({
+      id: snapshot.id, strategy_version: snapshot.strategyVersion, payload: snapshot.payload,
+    }, { onConflict: "id", ignoreDuplicates: true });
+    if (result.error) throw persistenceError("persistStrategySnapshot", result.error);
+  }
 
-    const retry = await this.client.rpc("tp_retry_signal_advisory", {
-      p_signal_id: advisory.signalId,
-      p_scan_id: scanId,
-      p_now: now,
+  async claimSignal(advisory: SignalAdvisory, scanId: string, now: string, executionToken: string): Promise<SignalClaimResult> {
+    const result = await this.client.rpc("tp_claim_advisory", {
+      p_advisory: advisoryRow(advisory, scanId, now), p_scan_id: scanId, p_token: executionToken, p_now: now,
     });
-    if (retry.error) {
-      throw persistenceError("retrySignal", retry.error);
+    if (result.error) throw persistenceError("claimSignal", result.error);
+    const claim = result.data as SignalClaimResult;
+    if (!["CLAIMED", "RETRY_CLAIMED", "SKIPPED_DUPLICATE", "SKIPPED_EXPIRED", "SKIPPED_UNKNOWN", "SKIPPED_CHANGED"].includes(claim)) {
+      throw persistenceError("claimSignal", { code: "UNKNOWN_CLAIM_RESULT" });
     }
-
-    const claim = retry.data as SignalClaimResult | null;
-    if (
-      claim === "RETRY_CLAIMED" ||
-      claim === "SKIPPED_DUPLICATE" ||
-      claim === "SKIPPED_EXPIRED"
-    ) {
-      return claim;
-    }
-    throw persistenceError("retrySignal", { code: "UNKNOWN_CLAIM_RESULT" });
+    return claim;
   }
 
-  async markSignalSent(input: {
-    signalId: string;
-    sentAt: string;
-    emailMessageId: string;
-  }): Promise<void> {
-    const result = await this.client
-      .from("tp_signal_advisories")
-      .update({
-        delivery_status: "SENT",
-        sent_at: input.sentAt,
-        email_message_id: input.emailMessageId,
-        failure_reason: null,
-      })
-      .eq("signal_id", input.signalId);
-
-    if (result.error) {
-      throw persistenceError("markSignalSent", result.error);
-    }
+  async startSignalDelivery(input: { signalId: string; scanId: string; executionToken: string; now: string }): Promise<boolean> {
+    const result = await this.client.rpc("tp_start_advisory_delivery", {
+      p_signal_id: input.signalId, p_scan_id: input.scanId, p_token: input.executionToken, p_now: input.now,
+    });
+    if (result.error) throw persistenceError("startSignalDelivery", result.error);
+    if (typeof result.data !== "boolean") throw persistenceError("startSignalDelivery", { code: "INVALID_START_RESULT" });
+    return result.data;
   }
 
-  async markSignalFailed(input: {
-    signalId: string;
-    failedAt: string;
-    failureReason: string;
-  }): Promise<void> {
-    const result = await this.client
-      .from("tp_signal_advisories")
-      .update({
-        delivery_status: "FAILED",
-        failure_reason: input.failureReason,
-        last_failure_at: input.failedAt,
-      })
-      .eq("signal_id", input.signalId)
-      .neq("delivery_status", "SENT");
+  async markSignalSent(input: { signalId: string; executionToken: string; sentAt: string; emailMessageId: string }): Promise<void> {
+    // Also accepts an identical SENT retry if the first database response was lost.
+    const result = await this.client.from("tp_signal_advisories").update({
+      delivery_status: "SENT", sent_at: input.sentAt, email_message_id: input.emailMessageId, failure_reason: null,
+    }).eq("signal_id", input.signalId).eq("delivery_token", input.executionToken)
+      .in("delivery_status", ["PENDING", "SENT"]).select("signal_id").maybeSingle();
+    if (result.error || !result.data) throw persistenceError("markSignalSent", result.error ?? { code: "DELIVERY_OWNERSHIP_LOST" });
+  }
 
-    if (result.error) {
-      throw persistenceError("markSignalFailed", result.error);
-    }
+  async markSignalFailed(input: { signalId: string; executionToken: string; failedAt: string; failureReason: string }): Promise<void> {
+    const result = await this.client.from("tp_signal_advisories").update({
+      delivery_status: "FAILED", failure_reason: input.failureReason, last_failure_at: input.failedAt,
+    }).eq("signal_id", input.signalId).eq("delivery_token", input.executionToken)
+      .eq("delivery_status", "PENDING").select("signal_id").maybeSingle();
+    if (result.error || !result.data) throw persistenceError("markSignalFailed", result.error ?? { code: "DELIVERY_OWNERSHIP_LOST" });
+  }
+
+  async markSignalUnknown(input: { signalId: string; executionToken: string; failureReason: string; emailMessageId?: string }): Promise<void> {
+    const result = await this.client.from("tp_signal_advisories").update({
+      delivery_status: "UNKNOWN", failure_reason: input.failureReason,
+      ...(input.emailMessageId ? { email_message_id: input.emailMessageId } : {}),
+    }).eq("signal_id", input.signalId).eq("delivery_token", input.executionToken).eq("delivery_status", "PENDING");
+    if (result.error) throw persistenceError("markSignalUnknown", result.error);
   }
 
   async recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[]): Promise<void> {

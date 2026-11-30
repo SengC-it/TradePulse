@@ -1,6 +1,6 @@
 import { getOverview } from "@/lib/dashboard/queries";
 import { formatDateTime } from "@/lib/dashboard/presenters";
-import { EmptyState, MetricCard, PageHeader, ReviewMetricGrid, StatusBadge } from "./dashboard-ui";
+import { EmptyState, MetricCard, PageHeader, ReviewMetricGrid, ReviewStateSummary, StatusBadge } from "./dashboard-ui";
 
 export default async function DashboardPage() {
   const overview = await getOverview();
@@ -14,6 +14,7 @@ export default async function DashboardPage() {
         <div><span className="section-kicker">系统状态</span><StatusBadge tone={statusTone}>{overview.systemStatus}</StatusBadge></div>
         <div><span className="section-kicker">当前策略</span><strong>{overview.currentStrategy}</strong></div>
         <div><span className="section-kicker">最近扫描时间</span><strong>{formatDateTime(overview.latestScanTime)}</strong></div>
+        <div><span className="section-kicker">最近成功时间</span><strong>{formatDateTime(overview.latestSuccessfulScanTime)}</strong></div>
         <div><span className="section-kicker">数据状态</span><strong>{overview.dataStatus}</strong></div>
       </section>
 
@@ -24,12 +25,15 @@ export default async function DashboardPage() {
           <MetricCard label="今日检测次数" value={String(overview.todayEvaluations)} />
           <MetricCard label="今日正式信号" value={String(overview.todayFormalSignals)} tone={overview.todayFormalSignals > 0 ? "positive" : "neutral"} />
           <MetricCard label="今日发送邮件" value={String(overview.todaySentEmails)} tone={overview.todaySentEmails > 0 ? "positive" : "neutral"} />
+          <MetricCard label="投递结果未知" value={String(overview.unknownDeliveries)} detail="可能已发送，系统暂停自动重发；需核对邮箱" tone={overview.unknownDeliveries > 0 ? "warning" : "neutral"} />
+          <MetricCard label="近24小时缺失扫描" value={String(overview.missingScanHours)} detail="过去24个完整UTC小时中无扫描记录的小时数；新启用时也会出现" tone={overview.missingScanHours > 0 ? "warning" : "neutral"} />
           <MetricCard label="未完成复盘" value={String(overview.pendingReviews)} detail="待首次复盘、待入场或观察中的正式信号" tone={overview.pendingReviews > 0 ? "warning" : "neutral"} />
         </div>
       </section>
 
       <section className="dashboard-section" aria-labelledby="performance-title">
         <div className="section-heading"><div><p className="eyebrow">只读统计</p><h2 id="performance-title">策略表现</h2></div><span className="section-note">{reviewPerformanceNote}</span></div>
+        <ReviewStateSummary total={overview.totalSentAdvisories} counts={overview.reviewStateCounts} />
         <ReviewMetricGrid metrics={overview.reviewMetrics} />
       </section>
 

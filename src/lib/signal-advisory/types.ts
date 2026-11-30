@@ -2,6 +2,7 @@ import type { ResearchSymbol } from "../config/constants.ts";
 import type { MarketSnapshot } from "../market-data/types.ts";
 import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
 import type { SignalEvaluationRecord } from "./evaluations.ts";
+import type { AdvisorySnapshot } from "./snapshot.ts";
 
 export type { SignalEvaluationRecord } from "./evaluations.ts";
 
@@ -9,20 +10,24 @@ export const SIGNAL_ADVISORY_STRATEGY_ID = "baseline-001" as const;
 
 export type AdvisoryDirection = "LONG" | "SHORT";
 
-export type DeliveryStatus = "PENDING" | "SENT" | "FAILED";
+export type DeliveryStatus = "PENDING" | "SENT" | "FAILED" | "UNKNOWN";
 
 export type SignalClaimResult =
   | "CLAIMED"
   | "RETRY_CLAIMED"
   | "SKIPPED_DUPLICATE"
+  | "SKIPPED_UNKNOWN"
+  | "SKIPPED_CHANGED"
   | "SKIPPED_EXPIRED";
 
 export type SignalAdvisory = Readonly<{
+  sameDirectionPeers?: readonly ResearchSymbol[];
   signalId: string;
   symbol: ResearchSymbol;
   direction: AdvisoryDirection;
   strategyId: typeof SIGNAL_ADVISORY_STRATEGY_ID;
   strategyVersion: string;
+  strategySnapshotId: string;
   signalTime: string;
   signalValidUntil: string;
   currentReferencePrice: number;
@@ -47,7 +52,7 @@ export type SignalAdvisory = Readonly<{
 }>;
 
 export type ScanRunBeginResult =
-  | Readonly<{ action: "RUN"; scanId: string }>
+  | Readonly<{ action: "RUN"; scanId: string; executionToken: string }>
   | Readonly<{
       action: "SKIP_COMPLETED" | "SKIP_IN_PROGRESS";
       scanId: string;
@@ -55,6 +60,7 @@ export type ScanRunBeginResult =
 
 export type ScanRunCompletion = Readonly<{
   scanId: string;
+  executionToken: string;
   status: "SUCCEEDED" | "PARTIAL" | "FAILED";
   symbolsRequested: number;
   symbolsCompleted: number;
@@ -91,17 +97,22 @@ export type SignalAdvisoryStore = Readonly<{
     now: string;
   }): Promise<ScanRunBeginResult>;
   completeScanRun(input: ScanRunCompletion): Promise<void>;
-  claimSignal(advisory: SignalAdvisory, scanId: string, now: string): Promise<SignalClaimResult>;
+  persistStrategySnapshot(snapshot: AdvisorySnapshot): Promise<void>;
+  claimSignal(advisory: SignalAdvisory, scanId: string, now: string, executionToken: string): Promise<SignalClaimResult>;
+  startSignalDelivery(input: { signalId: string; scanId: string; executionToken: string; now: string }): Promise<boolean>;
   markSignalSent(input: {
     signalId: string;
+    executionToken: string;
     sentAt: string;
     emailMessageId: string;
   }): Promise<void>;
   markSignalFailed(input: {
     signalId: string;
+    executionToken: string;
     failedAt: string;
     failureReason: string;
   }): Promise<void>;
+  markSignalUnknown(input: { signalId: string; executionToken: string; failureReason: string; emailMessageId?: string }): Promise<void>;
   recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[]): Promise<void>;
   recordSystemEvent(input: SystemEventInput): Promise<void>;
   getHealth(): Promise<AdvisoryHealth>;

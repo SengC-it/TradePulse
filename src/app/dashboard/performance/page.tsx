@@ -1,6 +1,6 @@
 import { getBacktestSummary, getOverview } from "@/lib/dashboard/queries";
 import { formatDateTime } from "@/lib/dashboard/presenters";
-import { EmptyState, MetricCard, PageHeader, ReviewMetricGrid } from "../dashboard-ui";
+import { EmptyState, MetricCard, PageHeader, ReviewMetricGrid, ReviewStateSummary } from "../dashboard-ui";
 
 export default async function PerformancePage() {
   const [overview, backtest] = await Promise.all([getOverview(), getBacktestSummary()]);
@@ -10,6 +10,7 @@ export default async function PerformancePage() {
       <PageHeader eyebrow="TradePulse / 表现" title="策略表现" description={hasReviewSample ? "基于已结算正式信号的理论 R 表现。" : "暂无已结算 TP / SL 复盘样本。"} />
       <section className="dashboard-section">
         <div className="section-heading"><div><p className="eyebrow">生产复盘</p><h2>正式信号表现</h2></div></div>
+        <ReviewStateSummary total={overview.totalSentAdvisories} counts={overview.reviewStateCounts} />
         <ReviewMetricGrid metrics={overview.reviewMetrics} />
       </section>
       <section className="dashboard-section">

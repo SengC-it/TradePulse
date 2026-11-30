@@ -1,15 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
+import nodemailer from "nodemailer";
 
 import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "@/lib/config/constants";
 import {
   getSmtpConfiguration,
+  createDefaultTransport,
   renderSignalAdvisoryEmail,
   sendSignalEmail,
   SmtpConfigurationError,
   type SmtpConfiguration,
 } from "@/lib/signal-advisory/email";
+import { buildAdvisorySnapshot, type AdvisorySnapshot } from "@/lib/signal-advisory/snapshot";
+import { readFileSync } from "node:fs";
+import frozenStrategy from "@/lib/signal-advisory/baseline-001-evidence.json";
 import { buildDeterministicSignalId } from "@/lib/signal-advisory/identity";
 import { runSignalAdvisoryScan } from "@/lib/signal-advisory/scan";
+import { createDefaultSignalAdvisoryScanDependencies } from "@/lib/signal-advisory/scan";
+import { sendSmtpSmokeEmail } from "@/lib/signal-advisory/smtp-smoke";
 import type {
   AdvisoryHealth,
   ScanRunBeginResult,
@@ -208,7 +215,7 @@ class MemoryStore implements SignalAdvisoryStore {
     }
     const scanId = `scan-${this.nextId++}`;
     this.runs.set(input.runKey, { id: scanId, status: "RUNNING" });
-    return { action: "RUN", scanId };
+    return { action: "RUN", scanId, executionToken: scanId };
   }
 
   async completeScanRun(input: ScanRunCompletion): Promise<void> {
@@ -217,6 +224,14 @@ class MemoryStore implements SignalAdvisoryStore {
       run.status = input.status;
     }
     this.completions.push(input);
+  }
+
+  readonly snapshots: AdvisorySnapshot[] = [];
+  async persistStrategySnapshot(snapshot: AdvisorySnapshot): Promise<void> { this.snapshots.push(snapshot); }
+  async startSignalDelivery(): Promise<boolean> { return true; }
+  async markSignalUnknown(input: { signalId: string }): Promise<void> {
+    const row = this.advisories.get(input.signalId);
+    if (row && row.deliveryStatus !== "SENT") row.deliveryStatus = "UNKNOWN";
   }
 
   async claimSignal(advisory: SignalAdvisory, _scanId: string, now: string): Promise<SignalClaimResult> {
@@ -246,7 +261,7 @@ class MemoryStore implements SignalAdvisoryStore {
       return "SKIPPED_EXPIRED";
     }
 
-    return "SKIPPED_DUPLICATE";
+    return existing.deliveryStatus === "UNKNOWN" ? "SKIPPED_UNKNOWN" : "SKIPPED_DUPLICATE";
   }
 
   async markSignalSent(input: { signalId: string; sentAt: string; emailMessageId: string }): Promise<void> {
@@ -312,6 +327,7 @@ function exampleAdvisory(direction: "LONG" | "SHORT"): SignalAdvisory {
     symbol: "BTCUSDT",
     direction,
     strategyId: "baseline-001",
+    strategySnapshotId: "0".repeat(64),
     strategyVersion: STRATEGY_VERSION,
     signalTime: "2026-08-23T00:00:00.000Z",
     signalValidUntil: "2026-08-23T01:00:00.000Z",
@@ -354,15 +370,42 @@ describe("signal advisory identity and email", () => {
     }).text).not.toContain("+14.43%");
   });
 
-  it("blocks a preview from sending even with an injected transport", async () => {
-    const sendMail = vi.fn();
-    vi.stubEnv("VERCEL_ENV", "preview");
+  it("ends a stalled SMTP call after 45 seconds and closes the transport", async () => {
+    vi.useFakeTimers();
     try {
-      await expect(sendSignalEmail(exampleAdvisory("LONG"), { transport: { sendMail } })).rejects.toThrow("EMAIL_ENVIRONMENT_BLOCKED");
+      const close = vi.fn();
+      const promise = withSmtpEnvironment(undefined, () => sendSignalEmail(exampleAdvisory("LONG"), {
+        transport: { sendMail: vi.fn(() => new Promise<never>(() => {})), close },
+      }));
+      const rejected = expect(promise).rejects.toThrow("SMTP_SEND_DEADLINE_EXCEEDED");
+      await vi.advanceTimersByTimeAsync(45_000);
+      await rejected;
+      expect(close).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it("blocks non-production Vercel SMTP before creating dependencies or using an injected transport", async () => {
+    const sendMail = vi.fn();
+    try {
+      for (const env of ["preview", "development"]) {
+        vi.stubEnv("VERCEL_ENV", env);
+        expect(() => createDefaultSignalAdvisoryScanDependencies()).toThrow("EMAIL_ENVIRONMENT_BLOCKED");
+        await withSmtpEnvironment(undefined, async () => {
+          await expect(sendSignalEmail(exampleAdvisory("LONG"), { transport: { sendMail } })).rejects.toThrow("EMAIL_ENVIRONMENT_BLOCKED");
+          await expect(sendSmtpSmokeEmail({ transport: { sendMail } })).rejects.toThrow("EMAIL_ENVIRONMENT_BLOCKED");
+        });
+      }
       expect(sendMail).not.toHaveBeenCalled();
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("sets explicit SMTP connection, DNS, greeting and idle timeouts", () => {
+    const create = vi.spyOn(nodemailer, "createTransport");
+    const transport = createDefaultTransport({ host: "smtp.example.test", port: 587, user: "test", appPassword: "test-only", to: "test" });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ connectionTimeout: 10_000, dnsTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000, requireTLS: true }));
+    (transport as { close?: () => void }).close?.();
+    create.mockRestore();
+  });
   it("uses only symbol, direction, signal time, and strategy version for deterministic identity", () => {
     const input = {
       symbol: "BTCUSDT",
@@ -384,11 +427,11 @@ describe("signal advisory identity and email", () => {
       expect(rendered.text).toContain("Trade Pulse 信号提醒");
       expect(rendered.text).toContain("币种：BTCUSDT（比特币）");
       expect(rendered.text).toContain(`方向：${expectedDirection}`);
-      expect(rendered.text).toContain("信号时间：08-23 08:00");
-      expect(rendered.text).toContain("有效至：08-23 09:00");
+      expect(rendered.text).toContain("信号收盘时间：2026-08-23 08:00:00（Asia/Shanghai）");
+      expect(rendered.text).toContain("入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）");
       expect(rendered.text).toContain("止损：98");
       expect(rendered.text).toContain("止盈：104");
-      expect(rendered.text).toContain("信号强度：85分");
+      expect(rendered.text).toContain("规则评分：85分（不是胜率或盈利概率）");
       expect(rendered.text).toContain("仅供参考，请自行决定是否交易。");
       expect(rendered.text).toContain("系统不会自动下单或替你做交易决定。");
       for (const internalField of [
@@ -430,10 +473,67 @@ describe("signal advisory identity and email", () => {
       takeProfit: 119_600,
     });
 
-    expect(rendered.text).toContain("当前价格：116,200");
+    expect(rendered.text).toContain("信号收盘参考价：116,200");
     expect(rendered.text).toContain("参考进场：4,280.5");
     expect(rendered.text).toContain("止损：0.005161");
     expect(rendered.text).toContain("止盈：119,600");
+  });
+
+  it("renders the complete manual-decision email for both directions without changing references", () => {
+    vi.stubEnv("APP_TIMEZONE", "Asia/Shanghai");
+    try {
+      for (const direction of ["LONG", "SHORT"] as const) {
+        const advisory = {
+          ...exampleAdvisory(direction),
+          stopLoss: direction === "LONG" ? 98 : 102,
+          takeProfit: direction === "LONG" ? 104 : 96,
+        };
+        const before = structuredClone(advisory);
+        const rendered = renderSignalAdvisoryEmail(advisory, undefined, new Date("2026-08-23T00:05:55.000Z"));
+        expect(rendered.text).toBe([
+          "Trade Pulse 信号提醒",
+          "",
+          "币种：BTCUSDT（比特币）",
+          `方向：${direction === "LONG" ? "看涨（做多）" : "看跌（做空）"}`,
+          "策略模型：4H趋势＋1H回踩突破（baseline-001）",
+          "信号收盘时间：2026-08-23 08:00:00（Asia/Shanghai）",
+          "邮件生成时间：2026-08-23 08:05:55（Asia/Shanghai）",
+          "信号收盘参考价：100",
+          "参考进场：100",
+          `止损：${advisory.stopLoss}`,
+          `止盈：${advisory.takeProfit}`,
+          "规则评分：85分（不是胜率或盈利概率）",
+          "入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）",
+          "有效期只表示入场参考时段，不是已持有时的平仓期限。",
+          "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
+          "此策略模型已完成周期理论复合收益：暂不可用",
+          "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
+          "",
+          "仅供参考，请自行决定是否交易。",
+          "是否开仓、开多少、何时平仓均由你人工决定。",
+          "系统不会自动下单或替你做交易决定。",
+        ].join("\n"));
+        expect(rendered.text).not.toContain("当前价格：");
+        expect(advisory).toEqual(before);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("labels the actual display timezone, including midnight and invalid configuration fallback", () => {
+    try {
+      for (const [zone, expected] of [
+        ["UTC", "2027-01-01 00:00:00（UTC）"],
+        ["invalid/timezone", "2027-01-01 08:00:00（Asia/Shanghai）"],
+      ]) {
+        vi.stubEnv("APP_TIMEZONE", zone);
+        const rendered = renderSignalAdvisoryEmail(exampleAdvisory("LONG"), undefined, new Date("2027-01-01T00:00:00.000Z"));
+        expect(rendered.text).toContain(`邮件生成时间：${expected}`);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports SMTP success and never sends real mail in the test", async () => {
@@ -515,6 +615,19 @@ describe("signal advisory identity and email", () => {
 });
 
 describe("signal advisory scan", () => {
+  it("labels only other formal candidates from the same direction and close", async () => {
+    const sent: SignalAdvisory[] = [];
+    await runSignalAdvisoryScan({ dependencies: dependencies({ store: new MemoryStore(), send: async advisory => {
+      sent.push(advisory);
+      return { emailMessageId: "<fixture>" };
+    } }) });
+    expect(sent.length).toBeGreaterThan(1);
+    for (const advisory of sent) {
+      const peers = sent.filter(row => row.direction === advisory.direction && row.signalTime === advisory.signalTime && row.symbol !== advisory.symbol).map(row => row.symbol);
+      expect(advisory.sameDirectionPeers).toEqual(peers);
+      if (peers.length) expect(renderSignalAdvisoryEmail(advisory).text).toContain(peers.join("、"));
+    }
+  });
   it("loads the model performance once and passes it to all signal emails", async () => {
     const performance = { status: "AVAILABLE", strategyVersion: STRATEGY_VERSION, rate: 0.1443, cycles: 273, asOf: new Date(EVALUATION_TIME).toISOString() } as const;
     const load = vi.fn(async () => performance);
@@ -548,6 +661,128 @@ describe("signal advisory scan", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("retains the exact frozen source/specification and actual public input in a hashed snapshot", async () => {
+    for (const [file, source] of Object.entries(frozenStrategy.files)) {
+      expect(readFileSync(file, "utf8").replaceAll("\r\n", "\n")).toBe(source);
+    }
+    const snapshot = makeSnapshot();
+    const evidence = buildAdvisorySnapshot(snapshot);
+    expect(buildAdvisorySnapshot(structuredClone(snapshot))).toEqual(evidence);
+    expect(JSON.parse(evidence.payload).market).toEqual(snapshot);
+    expect(buildAdvisorySnapshot({ ...snapshot, generatedAt: snapshot.generatedAt + 1 }).id).not.toBe(evidence.id);
+    const store = new MemoryStore();
+    await runSignalAdvisoryScan({ dependencies: dependencies({ store, snapshot }) });
+    expect(store.snapshots).toEqual([evidence]);
+    expect([...store.advisories.values()].every(row => row.strategySnapshotId === evidence.id)).toBe(true);
+  });
+
+  it("blocks formal delivery when evidence persistence fails", async () => {
+    const store = new MemoryStore();
+    vi.spyOn(store, "persistStrategySnapshot").mockRejectedValue(new Error("database unavailable"));
+    const send = vi.fn();
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send }) });
+    expect(result.errors).toContain("STRATEGY_SNAPSHOT_PERSISTENCE_FAILED");
+    expect(result.signalsSkipped).toBe(result.signalsGenerated);
+    expect(store.advisories.size).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not send when the database rejects the current sender ownership", async () => {
+    const store = new MemoryStore();
+    vi.spyOn(store, "startSignalDelivery").mockResolvedValue(false);
+    const send = vi.fn();
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send }) });
+    expect(result.errors).toContain("DELIVERY_START_REJECTED");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("rechecks expiry after the delivery-start database response is delayed", async () => {
+    const store = new MemoryStore();
+    let clock = EVALUATION_TIME;
+    vi.spyOn(store, "startSignalDelivery").mockImplementation(async () => { clock += HOUR_MS; return true; });
+    const send = vi.fn();
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send, now: () => clock }) });
+    expect(result.errors).toContain("ADVISORY_EXPIRED_BEFORE_SEND");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([{ code: "ETIMEDOUT" }, { responseCode: 451 }, { responseCode: 421, command: "QUIT" }])("marks ambiguous SMTP failure %j as unknown and never automatically resends it", async failure => {
+    const store = new MemoryStore();
+    const send = vi.fn(async () => { throw Object.assign(new Error("secret must never appear"), failure); });
+    const deps = dependencies({ store, send });
+    const first = await runSignalAdvisoryScan({ dependencies: deps });
+    expect(first.errors).toContain("SMTP_DELIVERY_UNKNOWN");
+    const sentCalls = send.mock.calls.length;
+    expect(sentCalls).toBeGreaterThan(0);
+    expect([...store.advisories.values()].every(row => row.deliveryStatus === "UNKNOWN")).toBe(true);
+    const retry = await runSignalAdvisoryScan({ dependencies: deps });
+    expect(retry.errors).toContain("SKIPPED_UNKNOWN");
+    expect(send).toHaveBeenCalledTimes(sentCalls);
+    expect(JSON.stringify([first, retry, store.events])).not.toContain("secret must never appear");
+  });
+
+  it("does not re-send or mark retryable failure when SMTP accepted but both SENT writes fail", async () => {
+    const store = new MemoryStore();
+    const failed = vi.spyOn(store, "markSignalFailed");
+    vi.spyOn(store, "markSignalSent").mockRejectedValue(new Error("database unavailable"));
+    const send = vi.fn(async () => ({ emailMessageId: "<accepted>" }));
+    const deps = dependencies({ store, send });
+    const first = await runSignalAdvisoryScan({ dependencies: deps });
+    expect(first.errors).toContain("DELIVERY_ACCEPTED_PERSISTENCE_UNKNOWN");
+    expect(failed).not.toHaveBeenCalled();
+    const count = send.mock.calls.length;
+    await runSignalAdvisoryScan({ dependencies: deps });
+    expect(send).toHaveBeenCalledTimes(count);
+    expect([...store.advisories.values()].every(row => row.deliveryStatus === "UNKNOWN")).toBe(true);
+  });
+
+  it("retries a lost database response without repeating SMTP", async () => {
+    const store = new MemoryStore();
+    const original = store.markSignalSent.bind(store);
+    let failOnce = true;
+    vi.spyOn(store, "markSignalSent").mockImplementation(async input => {
+      await original(input);
+      if (failOnce) { failOnce = false; throw new Error("response lost after commit"); }
+    });
+    const send = vi.fn(async () => ({ emailMessageId: "<accepted>" }));
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send }) });
+    expect(send).toHaveBeenCalledTimes(result.signalsGenerated);
+    expect(result.signalsSent).toBe(result.signalsGenerated);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("rechecks the clock between advisories instead of using the scan-start time", async () => {
+    const store = new MemoryStore();
+    let current = EVALUATION_TIME;
+    let sends = 0;
+    const result = await runSignalAdvisoryScan({
+      dependencies: dependencies({ store, now: () => current, send: async () => {
+        sends += 1;
+        current += HOUR_MS;
+        return { emailMessageId: "<first-only>" };
+      } }),
+      scheduledFor: "2026-08-23T00:05:00.000Z",
+    });
+    expect(result.signalsGenerated).toBeGreaterThan(1);
+    expect(sends).toBe(1);
+    expect(result.signalsSkipped).toBe(result.signalsGenerated - 1);
+    expect(result.errors).toContain("ADVISORY_EXPIRED_BEFORE_SEND");
+  });
+
+  it("does not dispatch when persistence crosses the entry expiry", async () => {
+    const store = new MemoryStore();
+    let current = EVALUATION_TIME;
+    const original = store.claimSignal.bind(store);
+    vi.spyOn(store, "claimSignal").mockImplementation(async (...args) => {
+      const result = await original(...args);
+      current += HOUR_MS;
+      return result;
+    });
+    const send = vi.fn();
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, now: () => current, send }), scheduledFor: "2026-08-23T00:05:00.000Z" });
+    expect(send).not.toHaveBeenCalled();
+    expect(result.errors).toContain("ADVISORY_EXPIRED_BEFORE_SEND");
+  });
   it("sends a valid formal signal, records it, and logs the scan", async () => {
     const store = new MemoryStore();
     const sent: SignalAdvisory[] = [];
@@ -700,7 +935,7 @@ describe("signal advisory scan", () => {
         store,
         send: async () => {
           sendCount += 1;
-          throw new Error("SMTP test failure");
+          throw Object.assign(new Error("SMTP explicit rejection"), { responseCode: 451, command: "DATA" });
         },
       }),
       scheduledFor: "2026-08-23T00:05:00.000Z",
@@ -737,7 +972,7 @@ describe("signal advisory scan", () => {
     const send = async () => {
       sendCount += 1;
       if (currentNow === firstNow) {
-        throw new Error("SMTP test failure at HH:05");
+        throw Object.assign(new Error("SMTP explicit rejection at HH:05"), { responseCode: 451, command: "DATA" });
       }
       return { emailMessageId: "<same-hour-retry-message-id>" };
     };

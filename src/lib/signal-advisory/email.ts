@@ -4,7 +4,24 @@ import type { SendMailOptions, Transporter } from "nodemailer";
 import type { SignalAdvisory } from "./types.ts";
 import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
 
-export type SignalEmailTransport = Pick<Transporter, "sendMail">;
+export type SignalEmailTransport = Pick<Transporter, "sendMail"> & Partial<Pick<Transporter, "close">>;
+
+export async function sendMailWithDeadline(transport: SignalEmailTransport, mail: SendMailOptions) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      transport.sendMail(mail),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("SMTP_SEND_DEADLINE_EXCEEDED"));
+          transport.close?.();
+        }, 45_000);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export const TRADEPULSE_SMTP_USER = "zunxian.chi@gmail.com";
 export const TRADEPULSE_ALERT_EMAIL_TO = "sheng.chi@qq.com";
@@ -27,6 +44,19 @@ export class SmtpConfigurationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SmtpConfigurationError";
+  }
+}
+
+export class EmailEnvironmentBlockedError extends Error {
+  constructor() {
+    super("EMAIL_ENVIRONMENT_BLOCKED");
+    this.name = "EmailEnvironmentBlockedError";
+  }
+}
+
+export function assertEmailEnvironment(): void {
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
+    throw new EmailEnvironmentBlockedError();
   }
 }
 
@@ -106,36 +136,38 @@ function displaySymbol(symbol: SignalAdvisory["symbol"]): string {
   return name ? `${symbol}（${name}）` : symbol;
 }
 
-function displayTime(value: string): string {
+function displayTime(value: string | Date): string {
   const timeZone = process.env.APP_TIMEZONE || "Asia/Shanghai";
   let formatter: Intl.DateTimeFormat;
   try {
     formatter = new Intl.DateTimeFormat("en-US", {
       timeZone,
+      year: "numeric",
       hour: "2-digit",
-      hour12: false,
       hourCycle: "h23",
       minute: "2-digit",
+      second: "2-digit",
       month: "2-digit",
       day: "2-digit",
     });
   } catch {
     formatter = new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Shanghai",
+      year: "numeric",
       hour: "2-digit",
-      hour12: false,
       hourCycle: "h23",
       minute: "2-digit",
+      second: "2-digit",
       month: "2-digit",
       day: "2-digit",
     });
   }
 
   const parts = Object.fromEntries(formatter.formatToParts(new Date(value)).map((part) => [part.type, part.value]));
-  return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}（${formatter.resolvedOptions().timeZone}）`;
 }
 
-export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn): RenderedSignalEmail {
+export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date()): RenderedSignalEmail {
   const direction = displayDirection(advisory.direction);
   const performance = completedCycleReturn?.status === "AVAILABLE"
     && completedCycleReturn.strategyVersion === advisory.strategyVersion
@@ -153,27 +185,28 @@ export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCyc
       `币种：${displaySymbol(advisory.symbol)}`,
       `方向：${direction}`,
       `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
-      `信号时间：${displayTime(advisory.signalTime)}`,
-      `当前价格：${displayPrice(advisory.currentReferencePrice)}`,
+      `信号收盘时间：${displayTime(advisory.signalTime)}`,
+      `邮件生成时间：${displayTime(generatedAt)}`,
+      `信号收盘参考价：${displayPrice(advisory.currentReferencePrice)}`,
       `参考进场：${displayPrice(advisory.suggestedEntryReference)}`,
       `止损：${displayPrice(advisory.stopLoss)}`,
       `止盈：${displayPrice(advisory.takeProfit)}`,
-      `信号强度：${displayScore(advisory.score)}分`,
+      `规则评分：${displayScore(advisory.score)}分（不是胜率或盈利概率）`,
+      ...(advisory.sameDirectionPeers?.length
+        ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`]
+        : []),
+      `入场参考有效至：${displayTime(advisory.signalValidUntil)}`,
+      "有效期只表示入场参考时段，不是已持有时的平仓期限。",
+      "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
       `此策略模型已完成周期理论复合收益：${returnText}`,
       ...(performance ? [`统计范围：${advisory.strategyVersion} 全部币种及多空，已完成 ${performance.cycles} 个周期；截至 ${new Date(performance.asOf).toISOString()}（UTC）`] : []),
       "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
-      `有效至：${displayTime(advisory.signalValidUntil)}`,
       "",
       "仅供参考，请自行决定是否交易。",
+      "是否开仓、开多少、何时平仓均由你人工决定。",
       "系统不会自动下单或替你做交易决定。",
     ].join("\n"),
   };
-}
-
-export function assertEmailEnvironment(): void {
-  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
-    throw new SmtpConfigurationError("EMAIL_ENVIRONMENT_BLOCKED");
-  }
 }
 
 export function createDefaultTransport(configuration: SmtpConfiguration): SignalEmailTransport {
@@ -183,6 +216,10 @@ export function createDefaultTransport(configuration: SmtpConfiguration): Signal
     port: configuration.port,
     secure: configuration.port === 465,
     requireTLS: configuration.port !== 465,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
+    dnsTimeout: 10_000,
     auth: {
       user: configuration.user,
       pass: configuration.appPassword,
@@ -213,7 +250,7 @@ export async function sendSignalEmail(
       "X-TradePulse-Advisory": "true",
     },
   };
-  const result = await transport.sendMail(mail);
+  const result = await sendMailWithDeadline(transport, mail);
   const emailMessageId = typeof result.messageId === "string" ? result.messageId.trim() : "";
 
   if (!emailMessageId) {

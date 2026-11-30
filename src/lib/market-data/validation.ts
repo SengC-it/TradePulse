@@ -194,6 +194,15 @@ export function buildClosedCandleDataset(input: {
   }
 
   const closedCandles = input.candles.filter((candle) => candle.closeTime < input.serverTime);
+  if (closedCandles.some(candle => candle.closeTime !== candle.openTime + intervalMs - 1)) {
+    throw new MarketDataError({
+      code: "INVALID_TIMESTAMP",
+      message: "Closed candle duration does not match its timeframe.",
+      symbol: input.symbol,
+      timeframe: input.timeframe,
+      retryable: false,
+    });
+  }
   if (closedCandles.length < requiredClosedCandles) {
     throw new MarketDataError({
       code: "INSUFFICIENT_HISTORY",

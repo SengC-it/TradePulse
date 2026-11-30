@@ -2,6 +2,19 @@
 
 Every milestone ends with a review, documentation update, acceptance check, and stop. No milestone is started automatically.
 
+## Current authorized work — SQ-20261018 signal quality engineering
+
+On 2026-10-18 the user authorized the ordered audit improvement plan, with
+planning before implementation. A0 source/version identification precedes A1
+email wording, A2 trustworthy statistics and A3 notification reliability. Each
+stage has its own scope, acceptance, risks and stop conditions in
+[SIGNAL_QUALITY_IMPROVEMENT_PLAN.md](SIGNAL_QUALITY_IMPROVEMENT_PLAN.md).
+The source/strategy/review identities are indexed in
+[SIGNAL_QUALITY_VERSION_INDEX.md](SIGNAL_QUALITY_VERSION_INDEX.md).
+This does not authorize strategy tuning, production migrations, sending real
+email, deployment or automatic trading. Existing independent research protocols
+remain separate and their historical stage descriptions below are preserved.
+
 ## M0 — Foundation & Architecture
 
 Status: CLOSED

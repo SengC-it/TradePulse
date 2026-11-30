@@ -16,7 +16,7 @@ export function countPendingReviews(
 }
 
 export function calculateReviewMetrics(rows: readonly ResolvedResult[]): ReviewMetrics {
-  const values = rows
+  const ordered = rows
     .map((row, index) => ({
       index,
       value: row.resultR,
@@ -33,8 +33,8 @@ export function calculateReviewMetrics(rows: readonly ResolvedResult[]): ReviewM
         return leftHasTime ? -1 : 1;
       }
       return left.index - right.index;
-    })
-    .map((row) => row.value);
+    });
+  const values = ordered.map((row) => row.value);
 
   if (values.length === 0) {
     return {
@@ -56,8 +56,16 @@ export function calculateReviewMetrics(rows: readonly ResolvedResult[]): ReviewM
   let runningR = 0;
   let peakR = 0;
   let maxDrawdownR = 0;
-  for (const value of values) {
-    runningR += value;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const row = ordered[index]!;
+    let change = row.value;
+    if (Number.isFinite(row.exitTime)) {
+      const minute = Math.floor(row.exitTime / 60_000);
+      while (index + 1 < ordered.length && Math.floor(ordered[index + 1]!.exitTime / 60_000) === minute) {
+        change += ordered[++index]!.value;
+      }
+    }
+    runningR += change;
     peakR = Math.max(peakR, runningR);
     maxDrawdownR = Math.min(maxDrawdownR, runningR - peakR);
   }

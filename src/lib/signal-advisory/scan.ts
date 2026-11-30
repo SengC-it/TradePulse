@@ -5,12 +5,12 @@ import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "../conf
 import { evaluateStrategy } from "../strategy/engine.ts";
 import type { StrategyCandidate } from "../strategy/types.ts";
 import { buildHourlyScanRunKey } from "../scanning/run-idempotency.ts";
-import { sendSignalEmail, SmtpConfigurationError } from "./email.ts";
+import { assertEmailEnvironment, EmailEnvironmentBlockedError, sendSignalEmail, SmtpConfigurationError } from "./email.ts";
 import { buildDeterministicSignalId } from "./identity.ts";
 import { mapStrategyEvaluations } from "./evaluations.ts";
+import { buildAdvisorySnapshot } from "./snapshot.ts";
 import { createSignalAdvisoryStore } from "./store.ts";
 import { loadCompletedCycleReturn, type CompletedCycleReturn } from "./completed-cycle-return.ts";
-import { assertEmailEnvironment } from "./email.ts";
 import type {
   SignalAdvisory,
   SignalAdvisoryScanDependencies,
@@ -42,6 +42,7 @@ function buildAdvisory(input: {
   candidate: StrategyCandidate;
   scanRunKey: string;
   recipient: string;
+  strategySnapshotId: string;
 }): SignalAdvisory | null {
   const serverTime = input.snapshot.serverTime?.serverTime;
   const dataset = datasetFor(input.snapshot, input.candidate.symbol);
@@ -95,6 +96,7 @@ function buildAdvisory(input: {
     direction: input.candidate.direction,
     strategyId: "baseline-001",
     strategyVersion: input.candidate.strategyVersion,
+    strategySnapshotId: input.strategySnapshotId,
     signalTime,
     signalValidUntil,
     currentReferencePrice: candle.close,
@@ -144,18 +146,23 @@ function errorProperty(error: unknown, property: string): unknown {
   return property in error ? (error as Record<string, unknown>)[property] : undefined;
 }
 
-type SmtpFailureClass = "EMAIL_CONFIGURATION_INVALID" | "SMTP_AUTH_FAILED" | "SMTP_DELIVERY_FAILED";
+type SmtpFailureClass = "EMAIL_ENVIRONMENT_BLOCKED" | "EMAIL_CONFIGURATION_INVALID" | "SMTP_AUTH_FAILED" | "SMTP_DELIVERY_FAILED" | "SMTP_DELIVERY_UNKNOWN";
 
 function classifySmtpFailure(error: unknown): SmtpFailureClass {
+  if (error instanceof EmailEnvironmentBlockedError) return "EMAIL_ENVIRONMENT_BLOCKED";
   if (error instanceof SmtpConfigurationError) {
     return "EMAIL_CONFIGURATION_INVALID";
   }
 
-  if (errorProperty(error, "code") === "EAUTH" || errorProperty(error, "responseCode") === 535) {
+  if (errorProperty(error, "code") === "EAUTH") {
     return "SMTP_AUTH_FAILED";
   }
 
-  return "SMTP_DELIVERY_FAILED";
+  const responseCode = errorProperty(error, "responseCode");
+  const command = errorProperty(error, "command");
+  return typeof responseCode === "number" && responseCode >= 400 && responseCode < 600
+    && typeof command === "string" && ["CONN", "EHLO", "HELO", "STARTTLS", "MAIL FROM", "RCPT TO", "DATA"].includes(command)
+    ? "SMTP_DELIVERY_FAILED" : "SMTP_DELIVERY_UNKNOWN";
 }
 
 function errorCode(error: unknown): string {
@@ -231,6 +238,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     errors.push("MARKET_DATA_UNAVAILABLE");
     await dependencies.store.completeScanRun({
       scanId: begin.scanId,
+      executionToken: begin.executionToken,
       status: "FAILED",
       symbolsRequested: RESEARCH_SYMBOLS.length,
       symbolsCompleted: 0,
@@ -270,6 +278,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     errors.push("NO_SIGNAL_DATA_NOT_FRESH");
     await dependencies.store.completeScanRun({
       scanId: begin.scanId,
+      executionToken: begin.executionToken,
       status: "PARTIAL",
       symbolsRequested: RESEARCH_SYMBOLS.length,
       symbolsCompleted: 0,
@@ -346,23 +355,41 @@ export async function runSignalAdvisoryScan(input: Readonly<{
       errors,
     );
   }
+  const evidence = buildAdvisorySnapshot(snapshot);
   const advisories = strategyResult.rankedCandidates.flatMap((candidate) => {
     const advisory = buildAdvisory({
       snapshot,
       candidate,
       scanRunKey: runKey,
       recipient: dependencies.recipient,
+      strategySnapshotId: evidence.id,
     });
     return advisory ? [advisory] : [];
   });
   signalsGenerated = advisories.length;
+  let evidenceSaved = advisories.length === 0;
+  if (advisories.length > 0) {
+    try {
+      await dependencies.store.persistStrategySnapshot(evidence);
+      evidenceSaved = true;
+    } catch {
+      errors.push("STRATEGY_SNAPSHOT_PERSISTENCE_FAILED");
+    }
+  }
 
   let completedCycleReturn: CompletedCycleReturn | undefined;
   for (const advisory of advisories) {
     try {
-      const claim = await dependencies.store.claimSignal(advisory, begin.scanId, nowIso);
-      if (claim === "SKIPPED_DUPLICATE" || claim === "SKIPPED_EXPIRED") {
+      if (!evidenceSaved) { signalsSkipped += 1; continue; }
+      if (now() >= Date.parse(advisory.signalValidUntil)) {
         signalsSkipped += 1;
+        errors.push("ADVISORY_EXPIRED_BEFORE_SEND");
+        continue;
+      }
+      const claim = await dependencies.store.claimSignal(advisory, begin.scanId, new Date(now()).toISOString(), begin.executionToken);
+      if (claim !== "CLAIMED" && claim !== "RETRY_CLAIMED") {
+        signalsSkipped += 1;
+        if (claim === "SKIPPED_UNKNOWN" || claim === "SKIPPED_CHANGED") errors.push(claim);
         continue;
       }
 
@@ -375,35 +402,45 @@ export async function runSignalAdvisoryScan(input: Readonly<{
           errors.push("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
         }
       }
-      if (now() >= Date.parse(advisory.signalValidUntil)) {
-        signalsSkipped += 1;
-        errors.push("ADVISORY_EXPIRED_BEFORE_SEND");
-        await dependencies.store.markSignalFailed({ signalId: advisory.signalId, failedAt: new Date(now()).toISOString(), failureReason: "ADVISORY_EXPIRED_BEFORE_SEND" });
-        continue;
-      }
-
+      let delivery: { emailMessageId: string };
+      const deliveryOwner = { signalId: advisory.signalId, executionToken: begin.executionToken };
       try {
-        const delivery = await dependencies.sendSignalEmail(advisory, completedCycleReturn);
-        await dependencies.store.markSignalSent({
-          signalId: advisory.signalId,
-          sentAt: new Date(now()).toISOString(),
-          emailMessageId: delivery.emailMessageId,
-        });
-        signalsSent += 1;
+        if (now() >= Date.parse(advisory.signalValidUntil)) {
+          signalsSkipped += 1;
+          errors.push("ADVISORY_EXPIRED_BEFORE_SEND");
+          await dependencies.store.markSignalFailed({ ...deliveryOwner, failedAt: new Date(now()).toISOString(), failureReason: "ADVISORY_EXPIRED_BEFORE_SEND" });
+          continue;
+        }
+        const started = await dependencies.store.startSignalDelivery({ ...deliveryOwner, scanId: begin.scanId, now: new Date(now()).toISOString() });
+        if (!started) {
+          signalsSkipped += 1;
+          errors.push("DELIVERY_START_REJECTED");
+          continue;
+        }
+        if (now() >= Date.parse(advisory.signalValidUntil)) {
+          signalsSkipped += 1;
+          errors.push("ADVISORY_EXPIRED_BEFORE_SEND");
+          await dependencies.store.markSignalFailed({ ...deliveryOwner, failedAt: new Date(now()).toISOString(), failureReason: "ADVISORY_EXPIRED_BEFORE_SEND" });
+          continue;
+        }
+        const sameDirectionPeers = advisories
+          .filter(peer => peer.direction === advisory.direction && peer.signalTime === advisory.signalTime && peer.symbol !== advisory.symbol)
+          .map(peer => peer.symbol);
+        delivery = await dependencies.sendSignalEmail({ ...advisory, sameDirectionPeers }, completedCycleReturn);
       } catch (error) {
         const failureClass = classifySmtpFailure(error);
         errors.push(failureClass);
-        await dependencies.store.markSignalFailed({
-          signalId: advisory.signalId,
-          failedAt: new Date(now()).toISOString(),
-          failureReason: failureClass,
-        });
+        if (failureClass === "SMTP_DELIVERY_UNKNOWN") {
+          await dependencies.store.markSignalUnknown({ ...deliveryOwner, failureReason: failureClass });
+        } else {
+          await dependencies.store.markSignalFailed({ ...deliveryOwner, failedAt: new Date(now()).toISOString(), failureReason: failureClass });
+        }
         await recordEvent(
           dependencies,
           {
             level: "ERROR",
             operation: "signal-advisory-email",
-            status: "FAILED",
+            status: failureClass === "SMTP_DELIVERY_UNKNOWN" ? "UNKNOWN" : "FAILED",
             errorCode: failureClass,
             scanId: begin.scanId,
             symbol: advisory.symbol,
@@ -411,6 +448,21 @@ export async function runSignalAdvisoryScan(input: Readonly<{
           },
           errors,
         );
+        continue;
+      }
+      // SMTP succeeded. Database errors here must never become a retryable SMTP failure.
+      const sent = { ...deliveryOwner, sentAt: new Date(now()).toISOString(), emailMessageId: delivery.emailMessageId };
+      try {
+        await dependencies.store.markSignalSent(sent);
+        signalsSent += 1;
+      } catch {
+        try {
+          await dependencies.store.markSignalSent(sent);
+          signalsSent += 1;
+        } catch {
+          errors.push("DELIVERY_ACCEPTED_PERSISTENCE_UNKNOWN");
+          await dependencies.store.markSignalUnknown({ ...deliveryOwner, failureReason: "DELIVERY_ACCEPTED_PERSISTENCE_UNKNOWN", emailMessageId: delivery.emailMessageId });
+        }
       }
     } catch (error) {
       errors.push(errorCode(error));
@@ -420,6 +472,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
   const completionStatus = errors.length > 0 ? "PARTIAL" : "SUCCEEDED";
   await dependencies.store.completeScanRun({
     scanId: begin.scanId,
+    executionToken: begin.executionToken,
     status: completionStatus,
     symbolsRequested: RESEARCH_SYMBOLS.length,
     symbolsCompleted: RESEARCH_SYMBOLS.length,

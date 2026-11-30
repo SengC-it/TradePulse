@@ -1,6 +1,7 @@
 // Server-only module. Do not import this file from a Client Component.
 import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "../config/constants.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
+import { readCompleteRange } from "../supabase/read-pages.ts";
 import { hasDashboardAccess } from "./access.ts";
 import { calculateReviewMetrics, countPendingReviews } from "./metrics.ts";
 import type {
@@ -17,7 +18,11 @@ import type {
 type DashboardClient = ReturnType<typeof createSupabaseAdminClient>;
 
 const PAGE_SIZE = 20;
-const ADVISORY_LIMIT = 100;
+const SCAN_STALE_MS = 75 * 60 * 1000;
+
+function pageNumber(value = 1): number {
+  return Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(value * PAGE_SIZE) ? value : 1;
+}
 
 function finiteNumber(value: unknown): number | null {
   const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
@@ -69,7 +74,7 @@ function toAdvisory(row: Record<string, unknown>): DashboardAdvisory {
     stopLoss: finiteNumber(row.stop_loss) ?? 0,
     takeProfit: finiteNumber(row.take_profit) ?? 0,
     riskReward: finiteNumber(row.risk_reward) ?? 0,
-    deliveryStatus: row.delivery_status === "SENT" || row.delivery_status === "FAILED" ? row.delivery_status : "PENDING",
+    deliveryStatus: row.delivery_status === "SENT" || row.delivery_status === "FAILED" || row.delivery_status === "UNKNOWN" ? row.delivery_status : "PENDING",
     sentAt: stringValue(row.sent_at),
     dataFreshness: asObject(row.data_freshness),
   };
@@ -100,54 +105,52 @@ function dateFilter(value: string | undefined, endOfDay = false): string | null 
     : date.toISOString();
 }
 
-async function withDashboardClient<T>(fallback: T, query: (client: DashboardClient) => Promise<T>): Promise<T> {
+async function withDashboardClient<T>(query: (client: DashboardClient) => Promise<T>): Promise<T> {
   if (!(await hasDashboardAccess())) {
-    return fallback;
+    throw new Error("DASHBOARD_ACCESS_DENIED");
   }
   try {
     return await query(createSupabaseAdminClient());
   } catch {
-    return fallback;
+    throw new Error("DASHBOARD_DATA_UNAVAILABLE");
   }
 }
 
-function emptyPage<T>(page = 1): DashboardPage<T> {
-  return { rows: [], page, pageSize: PAGE_SIZE, total: 0, pageCount: 0 };
-}
-
 export async function getDetectionPage(filters: DashboardFilters = {}): Promise<DashboardPage<DashboardEvaluation>> {
-  const page = Number.isSafeInteger(filters.page) && (filters.page ?? 0) > 0 ? filters.page! : 1;
-  return withDashboardClient(emptyPage<DashboardEvaluation>(page), async (client) => {
-    let query = client
-      .from("tp_signal_evaluations")
-      .select(
-        "id,evaluated_at,symbol,direction,status,reason_code,symbol_regime,btc_regime,score,grade,formal_signal,entry_reference,stop_reference,take_profit_reference,score_breakdown",
-        { count: "exact" },
-      )
-      .order("evaluated_at", { ascending: false });
+  const page = pageNumber(filters.page);
+  return withDashboardClient(async (client) => {
+    const result = await readCompleteRange((offset, size) => {
+      let query = client
+        .from("tp_signal_evaluations")
+        .select(
+          "id,evaluated_at,symbol,direction,status,reason_code,symbol_regime,btc_regime,score,grade,formal_signal,entry_reference,stop_reference,take_profit_reference,score_breakdown",
+          { count: "exact" },
+        )
+        .order("evaluated_at", { ascending: false })
+        .order("id", { ascending: false });
 
-    if (filters.symbol && RESEARCH_SYMBOLS.includes(filters.symbol as ResearchSymbol)) {
-      query = query.eq("symbol", filters.symbol);
-    }
-    if (filters.direction) {
-      query = query.eq("direction", filters.direction);
-    }
-    if (filters.status) {
-      query = query.eq("status", filters.status);
-    }
-    if (filters.grade) {
-      query = query.eq("grade", filters.grade);
-    }
-    const dateFrom = dateFilter(filters.dateFrom);
-    const dateTo = dateFilter(filters.dateTo, true);
-    if (dateFrom) query = query.gte("evaluated_at", dateFrom);
-    if (dateTo) query = query.lt("evaluated_at", dateTo);
+      if (filters.symbol && RESEARCH_SYMBOLS.includes(filters.symbol as ResearchSymbol)) {
+        query = query.eq("symbol", filters.symbol);
+      }
+      if (filters.direction) {
+        query = query.eq("direction", filters.direction);
+      }
+      if (filters.status) {
+        query = query.eq("status", filters.status);
+      }
+      if (filters.grade) {
+        query = query.eq("grade", filters.grade);
+      }
+      const dateFrom = dateFilter(filters.dateFrom);
+      const dateTo = dateFilter(filters.dateTo, true);
+      if (dateFrom) query = query.gte("evaluated_at", dateFrom);
+      if (dateTo) query = query.lt("evaluated_at", dateTo);
 
-    const result = await query.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
-    if (result.error) throw result.error;
-    const total = result.count ?? 0;
+      return query.range(offset, offset + size - 1);
+    }, (page - 1) * PAGE_SIZE, PAGE_SIZE);
+    const total = result.total;
     return {
-      rows: (result.data ?? []).map((row) => toEvaluation(row as Record<string, unknown>)),
+      rows: result.rows.map((row) => toEvaluation(row as Record<string, unknown>)),
       page,
       pageSize: PAGE_SIZE,
       total,
@@ -159,37 +162,41 @@ export async function getDetectionPage(filters: DashboardFilters = {}): Promise<
 const advisorySelect = "signal_id,symbol,direction,strategy_version,signal_time,signal_valid_until,score,grade,current_reference_price,suggested_entry_reference,stop_loss,take_profit,risk_reward,delivery_status,sent_at,data_freshness";
 const reviewSelect = "signal_id,status,entry_candle_time,exit_candle_time,exit_reference,result_r,last_evaluated_candle_time,reason";
 
-export async function getSignalAdvisories(): Promise<readonly DashboardAdvisory[]> {
-  return withDashboardClient<readonly DashboardAdvisory[]>([], async (client) => {
-    const result = await client
+export async function getSignalAdvisories(requestedPage = 1): Promise<DashboardPage<DashboardAdvisory>> {
+  const page = pageNumber(requestedPage);
+  return withDashboardClient(async (client) => {
+    const result = await readCompleteRange((offset, size) => client
       .from("tp_signal_advisories")
-      .select(advisorySelect)
+      .select(advisorySelect, { count: "exact" })
       .order("signal_time", { ascending: false })
-      .limit(ADVISORY_LIMIT);
-    if (result.error) throw result.error;
-    return (result.data ?? []).map((row) => toAdvisory(row as Record<string, unknown>));
+      .order("signal_id", { ascending: false })
+      .range(offset, offset + size - 1), (page - 1) * PAGE_SIZE, PAGE_SIZE);
+    return { rows: result.rows.map((row) => toAdvisory(row as Record<string, unknown>)), page, pageSize: PAGE_SIZE, total: result.total, pageCount: Math.ceil(result.total / PAGE_SIZE) };
   });
 }
 
-export async function getReviews(): Promise<readonly DashboardReview[]> {
-  return withDashboardClient<readonly DashboardReview[]>([], async (client) => {
-    const [advisories, reviews] = await Promise.all([
-      client
+export async function getReviews(requestedPage = 1): Promise<DashboardPage<DashboardReview>> {
+  const page = pageNumber(requestedPage);
+  return withDashboardClient(async (client) => {
+    const advisories = await readCompleteRange((offset, size) => client
         .from("tp_signal_advisories")
-        .select(advisorySelect)
+        .select(advisorySelect, { count: "exact" })
+        .eq("delivery_status", "SENT")
         .order("signal_time", { ascending: false })
-        .limit(ADVISORY_LIMIT),
-      client
+        .order("signal_id", { ascending: false })
+        .range(offset, offset + size - 1), (page - 1) * PAGE_SIZE, PAGE_SIZE);
+    const ids = advisories.rows.map((row) => String(row.signal_id));
+    const reviews = ids.length === 0 ? { rows: [] } : await readCompleteRange((offset, size) => client
         .from("tp_advisory_reviews")
-        .select(reviewSelect),
-    ]);
-    const queryError = [advisories, reviews].find((result) => result.error);
-    if (queryError?.error) throw queryError.error;
+        .select(reviewSelect, { count: "exact" })
+        .in("signal_id", ids)
+        .order("signal_id", { ascending: true })
+        .range(offset, offset + size - 1));
 
     const reviewBySignalId = new Map(
-      (reviews.data ?? []).map((row) => [String(row.signal_id), row as Record<string, unknown>]),
+      reviews.rows.map((row) => [String(row.signal_id), row as Record<string, unknown>]),
     );
-    return (advisories.data ?? [])
+    const rows = advisories.rows
       .map((row) => toAdvisory(row as Record<string, unknown>))
       .filter((advisory) => advisory.deliveryStatus === "SENT")
       .map((advisory) => {
@@ -215,6 +222,7 @@ export async function getReviews(): Promise<readonly DashboardReview[]> {
           reviewReason: stringValue(review?.reason),
         };
       });
+    return { rows, page, pageSize: PAGE_SIZE, total: advisories.total, pageCount: Math.ceil(advisories.total / PAGE_SIZE) };
   });
 }
 
@@ -223,57 +231,85 @@ export async function getOverview(): Promise<DashboardOverview> {
     systemStatus: "暂无数据",
     currentStrategy: process.env.STRATEGY_VERSION ?? STRATEGY_VERSION,
     latestScanTime: null,
+    latestSuccessfulScanTime: null,
     dataStatus: "暂无数据",
     todayScans: 0,
     todayEvaluations: 0,
     todayFormalSignals: 0,
     todaySentEmails: 0,
     pendingReviews: 0,
+    totalSentAdvisories: 0,
+    unknownDeliveries: 0,
+    missingScanHours: 0,
+    reviewStateCounts: { NO_REVIEW: 0, WAITING_ENTRY: 0, OPEN: 0, TP: 0, SL: 0, NO_ENTRY: 0, AMBIGUOUS: 0 },
     reviewMetrics: calculateReviewMetrics([]),
     latestEvent: null,
     backtestRunCount: 0,
     backtestSignalCount: 0,
   };
 
-  return withDashboardClient(fallback, async (client) => {
+  return withDashboardClient(async (client) => {
     const day = localDayBounds();
-    const [scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, pendingReviewRows, resolvedReviews, latestRun, latestEvent, backtestRuns, backtestSignals] = await Promise.all([
+    const hourEnd = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const hourStart = hourEnd - 24 * 3_600_000;
+    const [scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
       client.from("tp_scan_runs").select("id", { count: "exact", head: true }).gte("scheduled_for", day.start).lt("scheduled_for", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).eq("status", "FORMAL_SIGNAL").gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true }).eq("delivery_status", "SENT").gte("sent_at", day.start).lt("sent_at", day.end),
-      client.from("tp_signal_advisories").select("signal_id").eq("delivery_status", "SENT"),
-      client.from("tp_advisory_reviews").select("signal_id,status"),
-      client.from("tp_advisory_reviews").select("result_r,exit_candle_time").in("status", ["TP", "SL"]),
-      client.from("tp_scan_runs").select("status,completed_at,started_at").order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select("signal_id,status,result_r,exit_candle_time", { count: "exact" }).order("signal_id").range(offset, offset + size - 1)),
+      client.from("tp_scan_runs").select("status,completed_at,started_at,lease_expires_at").order("started_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
+      client.from("tp_scan_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_system_events").select("event_time,level,status,error_code").order("event_time", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_backtest_runs").select("id", { count: "exact", head: true }),
       client.from("tp_backtest_signals").select("id", { count: "exact", head: true }),
+      client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true }).eq("delivery_status", "UNKNOWN"),
+      readCompleteRange((offset, size) => client.from("tp_scan_runs").select("id,run_key", { count: "exact" }).gte("scheduled_for", new Date(hourStart).toISOString()).lt("scheduled_for", new Date(hourEnd).toISOString()).order("id").range(offset, offset + size - 1)),
     ]);
 
-    const queryError = [scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, pendingReviewRows, resolvedReviews, latestRun, latestEvent, backtestRuns, backtestSignals].find((result) => result.error);
+    const queryError = [scans, evaluations, formalSignals, sentEmails, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries].find((result) => result.error);
     if (queryError?.error) throw queryError.error;
+    if (unknownDeliveries.count === null) throw new Error("DASHBOARD_COUNT_UNAVAILABLE");
+    const observedHours = new Set(scanHours.rows.map(row => String(row.run_key)));
+    const missingScanHours = Array.from({ length: 24 }, (_, i) => `hourly-1h:${new Date(hourStart + i * 3_600_000).toISOString()}`)
+      .filter(key => !observedHours.has(key)).length;
 
     const status = latestRun.data?.status as string | undefined;
-    const dataStatus: DashboardOverview["dataStatus"] =
-      !latestRun.data ? "暂无数据" : status === "SUCCEEDED" ? "正常" : status === "PARTIAL" ? "部分完成" : status === "FAILED" ? "失败" : "部分完成";
-    const systemStatus: DashboardOverview["systemStatus"] =
-      !latestRun.data ? "暂无数据" : status === "FAILED" || status === "PARTIAL" ? "需关注" : "正常";
+    const latestScanTime = stringValue(latestRun.data?.completed_at) ?? stringValue(latestRun.data?.started_at);
+    const age = Date.now() - Date.parse(latestScanTime ?? "");
+    const lease = Date.parse(stringValue(latestRun.data?.lease_expires_at) ?? "");
+    const stale = !Number.isFinite(age) || age > SCAN_STALE_MS || (status === "RUNNING" && (!Number.isFinite(lease) || lease <= Date.now()));
+    const dataStatus: DashboardOverview["dataStatus"] = !latestRun.data ? "暂无数据" : stale ? "已过期" : status === "SUCCEEDED" ? "正常" : status === "RUNNING" ? "运行中" : status === "PARTIAL" ? "部分完成" : "失败";
+    const systemStatus: DashboardOverview["systemStatus"] = !latestRun.data ? "暂无数据" : stale || status === "FAILED" || status === "PARTIAL" ? "需关注" : status === "RUNNING" ? "扫描中" : status === "SUCCEEDED" ? "正常" : "需关注";
+    const reviewsById = new Map(reviewRows.rows.map((row) => [String(row.signal_id), row]));
+    const sentReviews = sentAdvisoriesForPending.rows.map((row) => reviewsById.get(String(row.signal_id)));
+    const reviewStateCounts = { ...fallback.reviewStateCounts };
+    for (const row of sentReviews) {
+      const key = row?.status as DashboardReviewStatus | undefined;
+      if (key && Object.hasOwn(reviewStateCounts, key)) reviewStateCounts[key] += 1;
+      else reviewStateCounts.NO_REVIEW += 1;
+    }
 
     return {
       ...fallback,
-      systemStatus,
-      latestScanTime: stringValue(latestRun.data?.completed_at) ?? stringValue(latestRun.data?.started_at),
+      systemStatus: unknownDeliveries.count > 0 ? "需关注" : systemStatus,
+      latestScanTime,
+      latestSuccessfulScanTime: stringValue(latestSuccess.data?.completed_at),
       dataStatus,
       todayScans: scans.count ?? 0,
       todayEvaluations: evaluations.count ?? 0,
       todayFormalSignals: formalSignals.count ?? 0,
       todaySentEmails: sentEmails.count ?? 0,
       pendingReviews: countPendingReviews(
-        (sentAdvisoriesForPending.data ?? []).map((row) => String(row.signal_id)),
-        (pendingReviewRows.data ?? []).map((row) => ({ signalId: String(row.signal_id), status: String(row.status) })),
+        sentAdvisoriesForPending.rows.map((row) => String(row.signal_id)),
+        reviewRows.rows.map((row) => ({ signalId: String(row.signal_id), status: String(row.status) })),
       ),
-      reviewMetrics: calculateReviewMetrics((resolvedReviews.data ?? []).map((row) => ({
+      totalSentAdvisories: sentAdvisoriesForPending.total,
+      unknownDeliveries: unknownDeliveries.count,
+      missingScanHours,
+      reviewStateCounts,
+      reviewMetrics: calculateReviewMetrics(sentReviews.filter((row): row is NonNullable<typeof row> => row?.status === "TP" || row?.status === "SL").map((row) => ({
         resultR: finiteNumber(row.result_r),
         exitCandleTime: stringValue(row.exit_candle_time),
       }))),
@@ -292,7 +328,7 @@ export async function getOverview(): Promise<DashboardOverview> {
 }
 
 export async function getBacktestSummary(): Promise<DashboardBacktestSummary> {
-  return withDashboardClient<DashboardBacktestSummary>({ runCount: 0, signalCount: 0, latestRun: null }, async (client) => {
+  return withDashboardClient<DashboardBacktestSummary>(async (client) => {
     const [runs, signals, latest] = await Promise.all([
       client.from("tp_backtest_runs").select("id", { count: "exact", head: true }),
       client.from("tp_backtest_signals").select("id", { count: "exact", head: true }),
