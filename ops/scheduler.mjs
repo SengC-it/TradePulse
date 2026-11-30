@@ -7,7 +7,7 @@ export async function runScheduled(event, env, request = fetch) {
   const job = review ? "signal-review" : "signal-advisory";
   const slot = new Date(event.scheduledTime).toISOString();
   const response = await request(origin + "/api/cron/" + job, {
-    method: review ? "POST" : "GET", redirect: "error",
+    method: review ? "POST" : "GET", redirect: "manual",
     headers: { Authorization: "Bearer " + env.CRON_SECRET },
     signal: AbortSignal.timeout(120_000),
   });

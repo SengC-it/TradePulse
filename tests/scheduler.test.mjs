@@ -10,5 +10,7 @@ it("routes the daily review separately and propagates a timeout",async()=>{
  await runScheduled({...event,cron:"15 16 * * *"},{CRON_SECRET:"fixture"},request);
  expect(request.mock.calls[0][0]).toMatch(/signal-review$/);
  expect(request.mock.calls[0][1].method).toBe("POST");
+ expect(request.mock.calls[0][1].redirect).toBe("manual");
+ await expect(runScheduled(event,{CRON_SECRET:"fixture"},async()=>new Response(null,{status:307}))).rejects.toThrow("ORIGIN_JOB_UNCONFIRMED");
  await expect(runScheduled(event,{CRON_SECRET:"fixture"},async()=>{throw new Error("timeout");})).rejects.toThrow("timeout");
 });
