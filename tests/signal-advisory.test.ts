@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import frozenStrategy from "@/lib/signal-advisory/baseline-001-evidence.json";
 import { buildDeterministicSignalId } from "@/lib/signal-advisory/identity";
 import { runSignalAdvisoryScan } from "@/lib/signal-advisory/scan";
+import { DIGEST_FROM, deliveryGroups } from "@/lib/signal-advisory/digest";
 import { createDefaultSignalAdvisoryScanDependencies } from "@/lib/signal-advisory/scan";
 import { sendSmtpSmokeEmail } from "@/lib/signal-advisory/smtp-smoke";
 import type {
@@ -315,6 +316,97 @@ function dependencies(input: {
     recipient: "owner@example.test",
   };
 }
+
+describe("same-close advisory delivery", () => {
+  const clock = DIGEST_FROM + HOUR_MS;
+  function setup() {
+    const store = Object.assign(new MemoryStore(), { previousSent: async () => new Set(["BTCUSDTLONG"]) });
+    const send = vi.fn<(first: SignalAdvisory, performance?: unknown, ...peers: SignalAdvisory[]) => Promise<{ emailMessageId: string }>>()
+      .mockResolvedValue({ emailMessageId: "<digest>" });
+    const run = () => runSignalAdvisoryScan({ dependencies: dependencies({
+      store, send, snapshot: makeSnapshot({ evaluationTime: clock }), now: () => clock,
+    }) });
+    return { store, send, run };
+  }
+
+  it("keeps A3 timestamps independent and isolates close, version, recipient and direction", () => {
+    const a = { ...exampleAdvisory("LONG"), signalTime: new Date(DIGEST_FROM).toISOString() };
+    const b = { ...a, signalId: "second" };
+    const before = new Date(DIGEST_FROM - 1).toISOString();
+    expect(deliveryGroups([{ ...a, signalTime: before }, { ...b, signalTime: before }])).toHaveLength(2);
+    expect(deliveryGroups([a,b])).toHaveLength(1);
+    for (const other of [{ ...b, recipient: "test@example.com" }, { ...b, strategyVersion: "v2" },
+      { ...b, direction: "SHORT" as const }, { ...b, signalTime: new Date(clock).toISOString() }]) {
+      expect(deliveryGroups([a, other])).toHaveLength(2);
+    }
+  });
+
+  it("sends one email, preserves every ID, price and feedback link and never replays success", async () => {
+    const { run, store, send } = setup();
+    const write = vi.spyOn(store, "markSignalSent");
+    const result = await run();
+    expect(result.signalsSent).toBe(5);
+    expect(send).toHaveBeenCalledTimes(1);
+    const [first, , ...rest] = send.mock.calls[0]!;
+    const mail = renderSignalAdvisoryEmail(first, undefined, new Date(clock), rest);
+    expect(mail.text).toContain("连续提醒");
+    expect(mail.text).toContain("本轮首次提醒");
+    expect(mail.text.match(/参考进场：/g)).toHaveLength(5);
+    for (const id of store.advisories.keys()) expect(mail.text).toContain("/" + id + "/feedback");
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "<digest>" });
+    await withSmtpEnvironment(undefined, () => sendSignalEmail(first, { peers: rest, transport: { sendMail } }));
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail.mock.calls[0]![0].headers["X-TradePulse-Signal-IDs"]).toBe([...store.advisories.keys()].join(", "));
+    expect(write).toHaveBeenCalledTimes(5);
+    expect(write.mock.calls.every(([row]) => row.emailMessageId === "<digest>" && row.sentAt === new Date(clock).toISOString())).toBe(true);
+    await run();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("excludes members without a delivery lease and keeps the other signal IDs", async () => {
+    const { run, send, store } = setup();
+    vi.spyOn(store, "startSignalDelivery").mockResolvedValueOnce(false);
+    const result = await run();
+    expect(result.signalsSkipped).toBe(1);
+    expect(result.signalsSent).toBe(4);
+    const [first, , ...peers] = send.mock.calls[0]!;
+    expect([first,...peers].map(a=>a.signalId)).toEqual([...store.advisories.keys()].slice(1));
+  });
+
+  it("does not send a batch if the last delivery claim crosses expiry", async () => {
+    const { store, send } = setup();
+    let time = clock;
+    let starts = 0;
+    vi.spyOn(store, "startSignalDelivery").mockImplementation(async () => {
+      if (++starts === 5) time += HOUR_MS;
+      return true;
+    });
+    await runSignalAdvisoryScan({ dependencies: dependencies({
+      store, send, snapshot: makeSnapshot({ evaluationTime: clock }), now: () => time,
+    }) });
+    expect(starts).toBe(5);
+    expect(send).not.toHaveBeenCalled();
+    expect([...store.advisories.values()].every(a => a.deliveryStatus === "FAILED")).toBe(true);
+  });
+
+  it("isolates a lost database acknowledgement without resending its peers", async () => {
+    const { run, store, send } = setup();
+    vi.spyOn(store, "markSignalSent").mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error());
+    expect((await run()).signalsSent).toBe(4);
+    await run();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect([...store.advisories.values()].filter(a => a.deliveryStatus === "UNKNOWN")).toHaveLength(1);
+  });
+
+  it.each([true, false])("retries only confirmed rejections, rejected=%s", async rejected => {
+    const { run, send, store } = setup();
+    send.mockRejectedValueOnce(rejected ? { responseCode: 451, command: "DATA" } : new Error("timeout"));
+    await run();
+    expect([...store.advisories.values()].every(a => a.deliveryStatus === (rejected ? "FAILED" : "UNKNOWN"))).toBe(true);
+    await run();
+    expect(send).toHaveBeenCalledTimes(rejected ? 2 : 1);
+  });
+});
 
 it("warns about correlated alerts and keeps the return below the risk disclosure", () => {
   const email = renderSignalAdvisoryEmail({ ...exampleAdvisory("LONG"), sameDirectionPeers: ["ETHUSDT"], openSameDirection: 22 });

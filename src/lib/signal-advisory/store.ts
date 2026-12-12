@@ -202,6 +202,15 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
     }
   }
 
+  async previousSent(signalTime: string) {
+    const result = await this.client.from("tp_signal_advisories").select("symbol,direction")
+      .eq("strategy_version", STRATEGY_VERSION).eq("delivery_status", "SENT")
+      .eq("signal_time", new Date(Date.parse(signalTime) - 3600000).toISOString())
+      .abortSignal(AbortSignal.timeout(2000));
+    if (result.error || !result.data) throw new Error("PREVIOUS_SENT_UNAVAILABLE");
+    return new Set(result.data.map(row => row.symbol + row.direction));
+  }
+
   async openCounts() {
     const signal = AbortSignal.timeout(2000);
     const { rows } = await readCompleteRange((offset, size) => this.client

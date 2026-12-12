@@ -25,6 +25,10 @@ export default async function DashboardPage() {
           <MetricCard label="今日检测次数" value={String(overview.todayEvaluations)} />
           <MetricCard label="今日正式信号" value={String(overview.todayFormalSignals)} tone={overview.todayFormalSignals > 0 ? "positive" : "neutral"} />
           <MetricCard label="今日发送邮件" value={String(overview.todaySentEmails)} tone={overview.todaySentEmails > 0 ? "positive" : "neutral"} />
+          <MetricCard label="累计已发邮件" value={String(overview.actualEmails)} detail={`包含 ${overview.totalSentAdvisories} 条已发送候选，按邮件 ID 去重`} />
+          <MetricCard label="同批合并模拟" value={`${overview.shadowEmails} 封`} detail={overview.totalSentAdvisories
+            ? `相对逐条发送可少 ${((1 - overview.shadowEmails / overview.totalSentAdvisories) * 100).toFixed(1)}%，不含重试拆分`
+            : "暂无已发送样本"} />
           <MetricCard label="投递结果未知" value={String(overview.unknownDeliveries)} detail="可能已发送，系统暂停自动重发；需核对邮箱" tone={overview.unknownDeliveries > 0 ? "warning" : "neutral"} />
           <MetricCard label="近24小时缺失扫描" value={String(overview.missingScanHours)} detail="过去24个完整UTC小时中无扫描记录的小时数；新启用时也会出现" tone={overview.missingScanHours > 0 ? "warning" : "neutral"} />
           <MetricCard label="未完成复盘" value={String(overview.pendingReviews)} detail="待首次复盘、待入场或观察中的正式信号" tone={overview.pendingReviews > 0 ? "warning" : "neutral"} />

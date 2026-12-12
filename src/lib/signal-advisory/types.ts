@@ -23,6 +23,7 @@ export type SignalClaimResult =
 export type SignalAdvisory = Readonly<{
   sameDirectionPeers?: readonly ResearchSymbol[];
   openSameDirection?: number;
+  consecutive?: boolean;
   signalId: string;
   symbol: ResearchSymbol;
   direction: AdvisoryDirection;
@@ -122,6 +123,7 @@ export type SignalAdvisoryStore = Readonly<{
   recordSystemEvent(input: SystemEventInput): Promise<void>;
   getHealth(): Promise<AdvisoryHealth>;
   openCounts?(): Promise<Map<string, number>>;
+  previousSent?(signalTime: string): Promise<Set<string>>;
 }>;
 
 export type SignalAdvisoryScanDependencies = Readonly<{
@@ -130,7 +132,7 @@ export type SignalAdvisoryScanDependencies = Readonly<{
   };
   store: SignalAdvisoryStore;
   loadCompletedCycleReturn?(strategyVersion: string, asOf: string): Promise<CompletedCycleReturn>;
-  sendSignalEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn): Promise<{ emailMessageId: string }>;
+  sendSignalEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, ...peers: SignalAdvisory[]): Promise<{ emailMessageId: string }>;
   now?: () => number;
   recipient: string;
 }>;

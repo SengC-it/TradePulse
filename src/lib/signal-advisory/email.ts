@@ -3,6 +3,7 @@ import type { SendMailOptions, Transporter } from "nodemailer";
 
 import type { SignalAdvisory } from "./types.ts";
 import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
+import { DIGEST_FROM, deliveryGroups } from "./digest.ts";
 
 export type SignalEmailTransport = Pick<Transporter, "sendMail"> & Partial<Pick<Transporter, "close">>;
 
@@ -167,8 +168,13 @@ function displayTime(value: string | Date): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}（${formatter.resolvedOptions().timeZone}）`;
 }
 
-export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date()): RenderedSignalEmail {
+export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date(), peers: readonly SignalAdvisory[] = []): RenderedSignalEmail {
   const direction = displayDirection(advisory.direction);
+  const digest = Date.parse(advisory.signalTime) >= DIGEST_FROM;
+  const members = [advisory, ...peers];
+  if (peers.length && (!digest || deliveryGroups(members).length !== 1 || new Set(members.map(a => a.signalId)).size !== members.length)) {
+    throw new Error("INVALID_DIGEST_MEMBERS");
+  }
   const remaining = Math.max(0, Math.floor((Date.parse(advisory.signalValidUntil) - generatedAt.getTime()) / 60000));
   const performance = completedCycleReturn?.status === "AVAILABLE"
     && completedCycleReturn.strategyVersion === advisory.strategyVersion
@@ -179,23 +185,29 @@ export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCyc
     : completedCycleReturn?.status === "NO_COMPLETED_CYCLES" ? "暂无已完成周期" : "暂不可用";
 
   return {
-    subject: `【Trade Pulse】${advisory.symbol} ${direction}｜${displayScore(advisory.score)}分`,
+    subject: peers.length ? `【Trade Pulse】${direction}｜${members.length} 个候选｜${members.map(a => a.symbol).join("、")}`
+      : `【Trade Pulse】${advisory.symbol} ${direction}｜${displayScore(advisory.score)}分`,
     text: [
       "Trade Pulse 信号提醒",
       "",
-      `币种：${displaySymbol(advisory.symbol)}`,
+      ...(digest ? [] : [`币种：${displaySymbol(advisory.symbol)}`]),
       `方向：${direction}`,
       `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
       `信号收盘时间：${displayTime(advisory.signalTime)}`,
       `邮件生成时间：${displayTime(generatedAt)}`,
       `生成时入场参考剩余整分钟：${remaining}，请按下方失效时间核对。`,
-      `最近复盘已记录的同币同向未结束周期：${advisory.openSameDirection ?? "未知"}（不含尚未复盘的提醒，非实际持仓）`,
-      `信号收盘参考价：${displayPrice(advisory.currentReferencePrice)}`,
-      `参考进场：${displayPrice(advisory.suggestedEntryReference)}`,
-      `止损：${displayPrice(advisory.stopLoss)}`,
-      `止盈：${displayPrice(advisory.takeProfit)}`,
-      `规则评分：${displayScore(advisory.score)}分（不是胜率或盈利概率）`,
-      ...(advisory.sameDirectionPeers?.length
+      ...(peers.length ? ["同向候选可能同时回落，请留意风险集中。"] : []),
+      ...members.flatMap(a => [
+        ...(digest ? ["", `币种：${displaySymbol(a.symbol)}｜${a.consecutive === undefined ? "上小时记录未知" : a.consecutive ? "连续提醒" : "本轮首次提醒"}`] : []),
+        `最近复盘已记录的同币同向未结束周期：${a.openSameDirection ?? "未知"}（不含尚未复盘的提醒，非实际持仓）`,
+        `信号收盘参考价：${displayPrice(a.currentReferencePrice)}`,
+        `参考进场：${displayPrice(a.suggestedEntryReference)}`,
+        `止损：${displayPrice(a.stopLoss)}`,
+        `止盈：${displayPrice(a.takeProfit)}`,
+        `规则评分：${displayScore(a.score)}分（不是胜率或盈利概率）`,
+        ...(digest ? [`反馈：https://tradepulse-coral.vercel.app/dashboard/signals/${a.signalId}/feedback`] : []),
+      ]),
+      ...(!peers.length && advisory.sameDirectionPeers?.length
         ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`, "同向候选可能同时回落，请留意风险集中。"]
         : []),
       `入场参考有效至：${displayTime(advisory.signalValidUntil)}`,
@@ -237,13 +249,14 @@ export async function sendSignalEmail(
     transport?: SignalEmailTransport;
     configuration?: SmtpConfiguration;
     completedCycleReturn?: CompletedCycleReturn;
+    peers?: readonly SignalAdvisory[];
   }> = {},
 ): Promise<{ emailMessageId: string }> {
   assertEmailEnvironment();
   const configuration = options.configuration ?? getSmtpConfiguration();
   const from = getTradePulseFrom(configuration);
   const transport = options.transport ?? createDefaultTransport(configuration);
-  const rendered = renderSignalAdvisoryEmail(advisory, options.completedCycleReturn);
+  const rendered = renderSignalAdvisoryEmail(advisory, options.completedCycleReturn, new Date(), options.peers);
   const mail: SendMailOptions = {
     from,
     to: configuration.to,
@@ -251,6 +264,7 @@ export async function sendSignalEmail(
     text: rendered.text,
     headers: {
       "X-TradePulse-Signal-ID": advisory.signalId,
+      ...(options.peers?.length ? { "X-TradePulse-Signal-IDs": [advisory, ...options.peers].map(a => a.signalId).join(", ") } : {}),
       "X-TradePulse-Advisory": "true",
     },
   };

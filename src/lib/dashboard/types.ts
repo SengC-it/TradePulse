@@ -112,6 +112,8 @@ export type DashboardOverview = Readonly<{
   todayEvaluations: number;
   todayFormalSignals: number;
   todaySentEmails: number;
+  actualEmails: number;
+  shadowEmails: number;
   pendingReviews: number;
   totalSentAdvisories: number;
   unknownDeliveries: number;

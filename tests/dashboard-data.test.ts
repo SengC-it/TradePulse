@@ -92,6 +92,18 @@ function advisories(n: number): Row[] {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); vi.mocked(hasDashboardAccess).mockResolvedValue(true); });
 
 describe("complete, authorized dashboard reads", () => {
+  it("counts physical messages separately from candidates and simulated digests", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW);
+    const rows = advisories(4).map((row,i) => ({
+      ...row, sent_at: NOW, email_message_id: i < 2 ? "one" : String(i),
+      direction: i === 3 ? "SHORT" : "LONG",
+    }));
+    database({ tp_signal_advisories: rows }, 2);
+    expect(await getOverview()).toMatchObject({
+      todaySentEmails: 3, actualEmails: 3, totalSentAdvisories: 4, shadowEmails: 2,
+    });
+  });
+
   it("discloses unknown deliveries and distinct missing hourly slots without counting them as settled performance", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW);
     const rows = advisories(2);

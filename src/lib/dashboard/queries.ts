@@ -3,6 +3,7 @@ import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "../conf
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
 import { readCompleteRange } from "../supabase/read-pages.ts";
 import { hasDashboardAccess } from "./access.ts";
+import { digestKey } from "../signal-advisory/digest.ts";
 import { calculateReviewMetrics, costScenarios, countPendingReviews } from "./metrics.ts";
 import type {
   DashboardAdvisory,
@@ -237,6 +238,8 @@ export async function getOverview(): Promise<DashboardOverview> {
     todayEvaluations: 0,
     todayFormalSignals: 0,
     todaySentEmails: 0,
+    shadowEmails: 0,
+    actualEmails: 0,
     pendingReviews: 0,
     totalSentAdvisories: 0,
     unknownDeliveries: 0,
@@ -254,13 +257,12 @@ export async function getOverview(): Promise<DashboardOverview> {
     const day = localDayBounds();
     const hourEnd = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const hourStart = hourEnd - 24 * 3_600_000;
-    const [lastReview, scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
+    const [lastReview, scans, evaluations, formalSignals, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
       client.from("tp_review_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("id", { count: "exact", head: true }).gte("scheduled_for", day.start).lt("scheduled_for", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).eq("status", "FORMAL_SIGNAL").gte("evaluated_at", day.start).lt("evaluated_at", day.end),
-      client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true }).eq("delivery_status", "SENT").gte("sent_at", day.start).lt("sent_at", day.end),
-      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id,direction,suggested_entry_reference,stop_loss", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id,direction,suggested_entry_reference,stop_loss,signal_time,strategy_version,email_message_id,sent_at", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
       readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select("signal_id,status,result_r,exit_candle_time,exit_reference", { count: "exact" }).order("signal_id").range(offset, offset + size - 1)),
       client.from("tp_scan_runs").select("status,completed_at,started_at,lease_expires_at").order("started_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
@@ -271,7 +273,7 @@ export async function getOverview(): Promise<DashboardOverview> {
       readCompleteRange((offset, size) => client.from("tp_scan_runs").select("id,run_key", { count: "exact" }).gte("scheduled_for", new Date(hourStart).toISOString()).lt("scheduled_for", new Date(hourEnd).toISOString()).order("id").range(offset, offset + size - 1)),
     ]);
 
-    const queryError = [scans, evaluations, formalSignals, sentEmails, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries].find((result) => result.error);
+    const queryError = [scans, evaluations, formalSignals, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries].find((result) => result.error);
     if (queryError?.error) throw queryError.error;
     if (unknownDeliveries.count === null) throw new Error("DASHBOARD_COUNT_UNAVAILABLE");
     const observedHours = new Set(scanHours.rows.map(row => String(row.run_key)));
@@ -286,6 +288,16 @@ export async function getOverview(): Promise<DashboardOverview> {
     const dataStatus: DashboardOverview["dataStatus"] = !latestRun.data ? "暂无数据" : stale ? "已过期" : status === "SUCCEEDED" ? "正常" : status === "RUNNING" ? "运行中" : status === "PARTIAL" ? "部分完成" : "失败";
     const systemStatus: DashboardOverview["systemStatus"] = !latestRun.data ? "暂无数据" : stale || status === "FAILED" || status === "PARTIAL" ? "需关注" : status === "RUNNING" ? "扫描中" : status === "SUCCEEDED" ? "正常" : "需关注";
     const reviewsById = new Map(reviewRows.rows.map((row) => [String(row.signal_id), row]));
+    const messages = new Set<string>();
+    const today = new Set<string>();
+    const batches = new Set<string>();
+    for (const a of sentAdvisoriesForPending.rows) {
+      const message = String(a.email_message_id || a.signal_id);
+      messages.add(message);
+      const sent = Date.parse(a.sent_at);
+      if (sent >= Date.parse(day.start) && sent < Date.parse(day.end)) today.add(message);
+      batches.add(digestKey(a.strategy_version, a.signal_time, a.direction));
+    }
     const sentReviews = sentAdvisoriesForPending.rows.map((row) => reviewsById.get(String(row.signal_id)));
     const reviewStateCounts = { ...fallback.reviewStateCounts };
     for (const row of sentReviews) {
@@ -303,7 +315,9 @@ export async function getOverview(): Promise<DashboardOverview> {
       todayScans: scans.count ?? 0,
       todayEvaluations: evaluations.count ?? 0,
       todayFormalSignals: formalSignals.count ?? 0,
-      todaySentEmails: sentEmails.count ?? 0,
+      todaySentEmails: today.size,
+      actualEmails: messages.size,
+      shadowEmails: batches.size,
       pendingReviews: countPendingReviews(
         sentAdvisoriesForPending.rows.map((row) => String(row.signal_id)),
         reviewRows.rows.map((row) => ({ signalId: String(row.signal_id), status: String(row.status) })),

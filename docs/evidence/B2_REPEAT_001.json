@@ -1,0 +1,1012 @@
+{
+  "cohort": "70ed1686f184448dbdc088673fc8ee6abd509971f7c3a631b5ada12fb91d6072",
+  "sources": {
+    "BTCUSDT-2026-08-markPriceKlines": {
+      "zip": "3bd0556d903ce14f833ed58c78fd8d3309bc1a3804bb401c9fa2dd9d902f2c37",
+      "csv": "4f3399d75148bbe65044518309ac1266255d76584a54c1437c5e55c6d6c4962d"
+    },
+    "BTCUSDT-2026-08-klines": {
+      "zip": "adfd0846ea580681aeb18a6bdf06660dcfcc1a7b6819ea2eecfc3c53240ec67a",
+      "csv": "675f1a0c9f3a265cafbc69e7821eb891ff432cfa12aba45c77754a06190fd80e"
+    },
+    "BTCUSDT-2026-08-fundingRate": {
+      "zip": "7c108b3a02bd6dc7345ca7323e3a49664edcea0afdcf780ffb3b44762c45a964",
+      "csv": "04b169161a02113cc6e8982ccc3ef7f5854821bcb07b4755d0d09bbbce46b338"
+    },
+    "BTCUSDT-2026-09-markPriceKlines": {
+      "zip": "68dfd75f32b99bd8019e914395d2a7d60d5c1a74a700fde9991bf19b0c39322e",
+      "csv": "aa1679f2a68e267f3f243ac2cc11c35bd9891ac0c24bf5416a62f593a47a5ea8"
+    },
+    "BTCUSDT-2026-09-klines": {
+      "zip": "e1a821b5bf6b48d57da01c3e390b8a467a698155def5c18c2c63c0eb044a3247",
+      "csv": "6b482fc0d05691cda897515d6cdb81d878b8fd3d40c3d46a2e2a88e5fc99284a"
+    },
+    "BTCUSDT-2026-09-fundingRate": {
+      "zip": "913cd31b8f924a06717a2fac17f3df6132c24ccded209eb3e4ae7d83e1b247f2",
+      "csv": "4fc56ed1f2ce7679a0911bfa432170e61fa159bbcc0668caa821f3d2c4a80aa2"
+    },
+    "BTCUSDT-2026-10-markPriceKlines": {
+      "zip": "2c8f71e53dcb28d94deb310cff7544d4cebc033f2e4e6db77258ecd445acc31b",
+      "csv": "c87c7746fa8a43d4da7a9822b850349ec0e8dd43ec2625151b687e15168b4d33"
+    },
+    "BTCUSDT-2026-10-klines": {
+      "zip": "da3ed73cd4316854f48567321752ddc53f976cc37c9ef1fa57c1230eb0e17fec",
+      "csv": "8450bf8da76595cfc2fe99219857c149960dc5d29602e963a41e9b6ab745414f"
+    },
+    "BTCUSDT-2026-10-fundingRate": {
+      "zip": "9c09b0bc6d8a57da06c34ec41add7dc9917dcb45dd83f7393ab0b3c2a2c34e5e",
+      "csv": "e68526b24e96c18e4e552664cd13427ade053b002f2ad4af05e8e16827825a90"
+    },
+    "BTCUSDT-2026-11-markPriceKlines": {
+      "zip": "cc59ba136a968abee4007114c5ed3a0d0fdb1dcdb18220fd9c6706d642d13247",
+      "csv": "7fb265bf1230e3894611369151922998bc83191062dfec8bd5b2a4a58ff1a496"
+    },
+    "BTCUSDT-2026-11-klines": {
+      "zip": "601a5e0db52ffa41f6738fce8e43c55bf9f2f7dc27b23f2ecc30f49a106c2aba",
+      "csv": "bd3390f898943bfe1145be146a3230be2d21f9a3e2ea6327fe4852c5b4e1aece"
+    },
+    "BTCUSDT-2026-11-fundingRate": {
+      "zip": "984610400ab023b5f275c6cb8fcc748270d56738524f70809111349d462fe6d2",
+      "csv": "3373539d7df9f9a7932a6b69e515e01cd3acd3497784e502e4c3f082714dccaa"
+    },
+    "ETHUSDT-2026-08-markPriceKlines": {
+      "zip": "d00934bc9bef31b683c5d689b5812d1397085eed11eff8dcb4babd80dbf0870b",
+      "csv": "91bb7d18b030f196d449df3708571cf37b2a3f88b8c4d281070055558ee6dde3"
+    },
+    "ETHUSDT-2026-08-klines": {
+      "zip": "038b412935c3349e95b4abe3e9cec8a7fd521d16ce73fff3c2f92d605b252b9e",
+      "csv": "f24c82daaf4eeed656444e05c5abec93d5286024036427739ce90a6baf3ad263"
+    },
+    "ETHUSDT-2026-08-fundingRate": {
+      "zip": "8b843307038b3aedf725b1342003cce39f9526451ed92f407ca80bc637487839",
+      "csv": "e81333c5828b7611cc27ce119b928525cd1697d6beb1037c6d7007f510f8e37b"
+    },
+    "ETHUSDT-2026-09-markPriceKlines": {
+      "zip": "dcca59f8b352059563ade58ae52369bc02e9934857cb3bd790813c561d2dfaff",
+      "csv": "60df5a43fa9eae8eced8fa709cf7036d055783e2d4aa206543dce6ad05ce774b"
+    },
+    "ETHUSDT-2026-09-klines": {
+      "zip": "c85c7ec631fa7fe3a90c30e4ef6a76aeac0b88be895872388d87a6a8fd3d2892",
+      "csv": "27cdf52632eaf8b59a8553c49a278b57e2686bd2c2923da62bb2165c85e8ca95"
+    },
+    "ETHUSDT-2026-09-fundingRate": {
+      "zip": "d1916b9181cf3507ad5a6522ac6587cd84a424941f1a2132ab887f768b5dd4de",
+      "csv": "730266ab9c83238901af9960bbe8d8658018586a3d791a1932ea7259666a70e1"
+    },
+    "ETHUSDT-2026-10-markPriceKlines": {
+      "zip": "6c1c11a2e92c3be00f2a45041861e4edf7520469dfe69fc543e51904675934b9",
+      "csv": "9bbfe1ca588e4f5eeb15e37ca227f43b0e5a282b4644b06ff577ba0459a9d5cb"
+    },
+    "ETHUSDT-2026-10-klines": {
+      "zip": "41cd347fd1ed1875a3ba78e245e377626dcd68528f742ba7a72694158967e26f",
+      "csv": "1361714fe956c639935660fcfb07f11618ddfa31e8f960a154fc78843ef17656"
+    },
+    "ETHUSDT-2026-10-fundingRate": {
+      "zip": "3aa5114f2e35dfd597354417de9bdb4622bf41e91e667169bd5366e6246e85bc",
+      "csv": "79b1067367f9dd156a3ffa4db714b9f9f66a4a780835bde31a73ecaa613bac78"
+    },
+    "ETHUSDT-2026-11-markPriceKlines": {
+      "zip": "b38e24a7dee43eaa808152139c29d778c83e9f6401f800d54674b2dd70d1a6e7",
+      "csv": "ae916dcce9c547b4765e5049c5ba8db688d286c6213d6acfeb5e8fdb79e2ae76"
+    },
+    "ETHUSDT-2026-11-klines": {
+      "zip": "5eb887fc976aefa7bdffbe2696e31529287ec06e0cf73ea15472c10cac4ea075",
+      "csv": "35ffdcacb383f4e32c9f8f6da636e1682b71c01c35161cb929c07bba41935e63"
+    },
+    "ETHUSDT-2026-11-fundingRate": {
+      "zip": "6ae184c75e02e5f3e58daa7d540d83a1dcbd56cc029d89070dc03830b2bc51bd",
+      "csv": "b1f6db5e5463bd18c764cabae78b6a28359e395d446bf382360fa6d9bd959d6b"
+    },
+    "SOLUSDT-2026-08-markPriceKlines": {
+      "zip": "77bf9fa1ec5f8c95f313c1197b276f29eb61183abbfa31dc1843ff3bf6791746",
+      "csv": "ec7e75ef79a50055efc3af8e3d0277b2b70d39e3a5750586f38cda9be88cc338"
+    },
+    "SOLUSDT-2026-08-klines": {
+      "zip": "0d895f66c4c07969845decf7d8e8752b0d8cb5409ca737b7b48c8751d4fd6f1f",
+      "csv": "e92720960cd364d199db5c19b179ef350a545d1e53315e614875873b638015df"
+    },
+    "SOLUSDT-2026-08-fundingRate": {
+      "zip": "593e99bb628c0b178a5a2c8f415e1ed489dfd7dea497366f1fee91b8768c704d",
+      "csv": "6e9494e0f229e692a0c108d8fe39832e0abbb1d55de2cce20fb3be54fa5f51e8"
+    },
+    "SOLUSDT-2026-09-markPriceKlines": {
+      "zip": "f6a8295c918adb69a937cecbd35827d484f2019453818e81a43003a9d017c96e",
+      "csv": "a71e9a7b9c4e9218d6adc5e9a8fa2ea4eaa1636687fa6133a1d758d9a212f955"
+    },
+    "SOLUSDT-2026-09-klines": {
+      "zip": "58bcf27df2447043d9e955674de7c73bc42b848a7b8beb08d7800c9dd04813d1",
+      "csv": "a8d631a85ae60b1247992c2eceb2631bfdfcc22eeb4db50df0f3caeed73c2009"
+    },
+    "SOLUSDT-2026-09-fundingRate": {
+      "zip": "8503ce0767496c63929bedc4f43307efcea8216d181a873b32a695f6d85092ef",
+      "csv": "15c5b43ef4f489da1371b1ff74aa54f718215cfda2a4bc90bb702fab45d1c881"
+    },
+    "SOLUSDT-2026-10-markPriceKlines": {
+      "zip": "19bd4e65ea4db4904b4083cd7b4ba8dad7298238447cc40079df195f989add6b",
+      "csv": "cc273d44c32bd91a235ae25574d8777fac84d29986d3166536b29ab12958b0c6"
+    },
+    "SOLUSDT-2026-10-klines": {
+      "zip": "76ac841e8d854299b8329eca08b530ac10d1135a25206e38deffcb2a2180cd08",
+      "csv": "3b82d1c2cae7da57ceb2b962800eb7bc0879169abc973490bdd5dc669468cfc2"
+    },
+    "SOLUSDT-2026-10-fundingRate": {
+      "zip": "9365b502587edc4b4683babf2aaf9c002c8473be61d38a202153f47d0cdee0da",
+      "csv": "e980b664e247b53dbc45c51383b41051cc135659f05d932f743d27ea8d692b17"
+    },
+    "SOLUSDT-2026-11-markPriceKlines": {
+      "zip": "7be8ecba0cd62472f804ac88395e295776b3401cc583277b228979edf96a370b",
+      "csv": "aa9b51a3a2bd0621cc53fb35d62984650ae13caa4b543c2e063f9215433de9cd"
+    },
+    "SOLUSDT-2026-11-klines": {
+      "zip": "6b1ab2eb66dc6a549371e61efcb5c4fa32bbb5ea4d2e05da5b17b3c6fbcb2240",
+      "csv": "c3cfcf2c34357bc03b9df36479960e4cc53946d0ab9bad2b790135973d45d55d"
+    },
+    "SOLUSDT-2026-11-fundingRate": {
+      "zip": "f009640cb642cd94a02aee7337247306576405ed31821667b972588bc1818bf5",
+      "csv": "387ac24eac5953217b413687b02c8a0f638ee85b702bb99c98f726fc552b5f82"
+    },
+    "XRPUSDT-2026-08-markPriceKlines": {
+      "zip": "39f5c1301cae80535d0a4f460431de4207762199fa1446960050ac53d29bcbd8",
+      "csv": "b05d463466b7b6c45a849bbcd43e0771797b3d04967880975a9ac85a41bbe249"
+    },
+    "XRPUSDT-2026-08-klines": {
+      "zip": "e4108def774c3daf34c1639d0a0a0ad5a4addc35df4cf927b493fc887c242854",
+      "csv": "a9c9ab9a9443fb7d983589e741519a3736950a30508c1d6a53d36b120720136b"
+    },
+    "XRPUSDT-2026-08-fundingRate": {
+      "zip": "7796d84350af4b2b162dd362c9d27cc79643578115f1cde3e333075085596d1c",
+      "csv": "b8a56e8fde106453e8f5fac7c8c9ec4affbf5220b97b5bc0e7a52f867a22acb5"
+    },
+    "XRPUSDT-2026-09-markPriceKlines": {
+      "zip": "cf350a54dff4581a6c19471040f8056d059f9af23f0c4494417b2e5ac841b7b7",
+      "csv": "9c634b6a42ffe734d6b64778d823d10849ff4e4fe6cc0efc8de45450a1cc68e1"
+    },
+    "XRPUSDT-2026-09-klines": {
+      "zip": "a28a4de41559ead96b00db22ab4fa6aecbffd48331b7e876386b99da04861e48",
+      "csv": "817be79d5bc08a140cfe8abd922d9e7c703a71348b5f899677568b72bb46934b"
+    },
+    "XRPUSDT-2026-09-fundingRate": {
+      "zip": "f668315d6cd6da13cfcd5f83e4658dd4c1e9042e06f2277e804feb9d857da5b2",
+      "csv": "7b5abc19073986dcef72bc045c9c6be38b95e6cb4a4deb504b153fbe9d5ebb65"
+    },
+    "XRPUSDT-2026-10-markPriceKlines": {
+      "zip": "2320f225afab6197a504fd869d9e1aa114bb9ad4a39138dcc80b65f773c71949",
+      "csv": "85a777a207016bf7997cbcd21df90974230f01d6b17d750e31184d84b811e03c"
+    },
+    "XRPUSDT-2026-10-klines": {
+      "zip": "568d485c03f3a5367e60b828af890a4be5018764926d0651a26291b93e718f65",
+      "csv": "89e984aba11760b96ebb91e32834bd56a798a7660a851ae71beaab3999d34147"
+    },
+    "XRPUSDT-2026-10-fundingRate": {
+      "zip": "691329cecedeff54a3c771c0b17af2dd4fe8e5664684bd5f144b80d40a05159b",
+      "csv": "6b84c477e3ac8a382dd9e3be3e56979dc81d67dc8f9b3b64bec13f92b40abfe8"
+    },
+    "XRPUSDT-2026-11-markPriceKlines": {
+      "zip": "72c87b5d4606bab8307cd8dbf48de4a08d8fd9f5f166eac08634023aefa9b3fa",
+      "csv": "1d0125c5c5df9a7628773ae04b847442e741ee8554fc022a605bd573cecb8081"
+    },
+    "XRPUSDT-2026-11-klines": {
+      "zip": "deeaabd1fe5195eb587778062a669472a16c15cc30faf621d9ffedbcedb0f12b",
+      "csv": "b4cb7704511ce9cd715c228b70efda98a816b7452bdd75fda73555ff9d16cd19"
+    },
+    "XRPUSDT-2026-11-fundingRate": {
+      "zip": "b916a371cc0171e37c36da8bfa670642474b6c3297664155345f34b6278fd1f3",
+      "csv": "58912e8a147118ec41524d92a3d687d66aa098413c8377be7cdf47d880071378"
+    },
+    "BNBUSDT-2026-08-markPriceKlines": {
+      "zip": "985ec7ccabecd94f75e74636566e6342a995a80d9effc293c46c7f71149d037b",
+      "csv": "906b42f0977199f2c501a0bf539805847af32080e3ba2769be9a21e4d4716ada"
+    },
+    "BNBUSDT-2026-08-klines": {
+      "zip": "720458d20a8e5ee8519abc29b7fec1c7e4e074d675ef3fb11fcbfa5d0184a2c1",
+      "csv": "adce25b8d9d4bd34294b92b47e4cac6f5f4fdee216768158dc3009763e13e3e7"
+    },
+    "BNBUSDT-2026-08-fundingRate": {
+      "zip": "153df2d91fbf1fb06106fcba4660640f6299f9debf661c4f29664bc52eb74136",
+      "csv": "c25479be1c6f29cae0e94d62ea587653188c799fc0476bf7d1cee1afbd2d2987"
+    },
+    "BNBUSDT-2026-09-markPriceKlines": {
+      "zip": "7af72d41ae6dc6d7a2f346c6bb27b26b448725b7bd151887d41f991f0661a7dc",
+      "csv": "567e0d73f1cb613bd8fa181a203f7a17913dbef5969ae82b8a5c031325b8bdf2"
+    },
+    "BNBUSDT-2026-09-klines": {
+      "zip": "e467378d964bad51920c0ea87517503d644e7d1ce001a0e742c2edd57c463097",
+      "csv": "7524970e8aeec4c837909b32e5272e9616134027cad260abaca3501841be2717"
+    },
+    "BNBUSDT-2026-09-fundingRate": {
+      "zip": "127c24c4cd9d2f6504dff2a82747eafd57067fd6d27919b1e3ac05e198ed603f",
+      "csv": "c2e459f3454b9bb376fa2c8543d5099886a4ee6ec9323b4c24dc6bd2df5e56ba"
+    },
+    "BNBUSDT-2026-10-markPriceKlines": {
+      "zip": "97274a1da995babf0184d106ac77bcbad56a5a07a8c717b3d3abba91ac5c5014",
+      "csv": "268368c0d1b1c163a671681a1db50f4b125c5c8660cf66401c0988498c73b727"
+    },
+    "BNBUSDT-2026-10-klines": {
+      "zip": "d580a0679729ca1c3decd176696eee73767a524202c62d1cf932298be0ccb357",
+      "csv": "b251bc73a7fb0c695ee46bbfe736377a4aa6f1e08fa16b730fc2948afcec4a9f"
+    },
+    "BNBUSDT-2026-10-fundingRate": {
+      "zip": "52012406e115a1f4966d729b1da32c9316bc2cc3d7dca26555259c88de37e939",
+      "csv": "860ab5e900b235546eefd19f6ffdf9490856a8b1f34e853e61082378e098249b"
+    },
+    "BNBUSDT-2026-11-markPriceKlines": {
+      "zip": "b4fdc0a62ceb3c4ffa815da64f0788e5660f508eb45431d1aebaa5a6531dadd3",
+      "csv": "13119515ec79f62164e306d5f9e1d14dfe72ffc0eb887fc1b6c04e092cc1afac"
+    },
+    "BNBUSDT-2026-11-klines": {
+      "zip": "61e0868b470cb2cd1f10c04e911cf9fde53f31fccd602921b3c9513321f1ce09",
+      "csv": "8c5b9545dff4e9907732bd7dd4add57a08a06681a010eece63dd69eb003afcc1"
+    },
+    "BNBUSDT-2026-11-fundingRate": {
+      "zip": "3f77a0cd084d25a5b83e795f6fb1e5adcf5a8c5d88aac4bb834d9c715924e66b",
+      "csv": "abe5606e34392fb328d006e7593e3e906820e899bceca122b1e0b5986115cdca"
+    }
+  },
+  "delays": {
+    "0": {
+      "missing": 3,
+      "policies": {
+        "all": {
+          "n": 638,
+          "total": -76.75301217713786,
+          "mean": -0.12030252692341357,
+          "stressMean": -0.20215858894512784,
+          "drawdown": 78.97984197909568,
+          "candidates": 641,
+          "batches": 357,
+          "base": {
+            "accepted": 484,
+            "changePct": -13.205786725420097,
+            "drawdownPct": 14.388696335210794
+          },
+          "stress": {
+            "accepted": 484,
+            "changePct": -21.219773668397835,
+            "drawdownPct": 21.75246160654184
+          }
+        },
+        "first": {
+          "n": 521,
+          "total": -66.80771939107979,
+          "mean": -0.12822978769880958,
+          "stressMean": -0.21211757484848,
+          "drawdown": 68.98271730391006,
+          "candidates": 523,
+          "batches": 308,
+          "base": {
+            "accepted": 480,
+            "changePct": -13.13696351465775,
+            "drawdownPct": 14.320811109071096
+          },
+          "stress": {
+            "accepted": 480,
+            "changePct": -21.09452723798219,
+            "drawdownPct": 21.628062054408794
+          }
+        },
+        "2h": {
+          "n": 536,
+          "total": -68.1612847850826,
+          "mean": -0.127166576091572,
+          "stressMean": -0.21077314702897912,
+          "drawdown": 69.82964534814337,
+          "candidates": 538,
+          "batches": 317,
+          "base": {
+            "accepted": 482,
+            "changePct": -12.961098672473966,
+            "drawdownPct": 14.147343111146803
+          },
+          "stress": {
+            "accepted": 482,
+            "changePct": -20.9660950535919,
+            "drawdownPct": 21.50049828940088
+          }
+        },
+        "4h": {
+          "n": 485,
+          "total": -59.29555890984476,
+          "mean": -0.12225888435019537,
+          "stressMean": -0.20721547792852527,
+          "drawdown": 63.561320218435206,
+          "candidates": 487,
+          "batches": 292,
+          "base": {
+            "accepted": 483,
+            "changePct": -13.193773996335338,
+            "drawdownPct": 14.37684732640343
+          },
+          "stress": {
+            "accepted": 483,
+            "changePct": -21.19326767390926,
+            "drawdownPct": 21.72613483752913
+          }
+        }
+      },
+      "batchMean": -0.12926936588200938,
+      "direction": {
+        "LONG": {
+          "n": 321,
+          "total": -45.74445145347558,
+          "mean": -0.14250607929431644,
+          "stressMean": -0.23249722088067928,
+          "drawdown": 48.31564939216011
+        },
+        "SHORT": {
+          "n": 317,
+          "total": -31.008560723662278,
+          "mean": -0.09781880354467595,
+          "stressMean": -0.17143713515550024,
+          "drawdown": 35.34315501764191
+        }
+      },
+      "run": {
+        "1": {
+          "n": 521,
+          "total": -66.80771939107979,
+          "mean": -0.12822978769880958,
+          "stressMean": -0.21211757484848,
+          "drawdown": 68.98271730391006
+        },
+        "2": {
+          "n": 101,
+          "total": -8.894482404119948,
+          "mean": -0.08806418221900938,
+          "stressMean": -0.1611760921917125,
+          "drawdown": 11.090573845767898
+        },
+        "3": {
+          "n": 16,
+          "total": -1.0508103819380827,
+          "mean": -0.06567564887113017,
+          "stressMean": -0.1365711212231576,
+          "drawdown": 3.6060297250846203
+        }
+      },
+      "directionRun": {
+        "LONG1": {
+          "n": 259,
+          "total": -36.79207575816757,
+          "mean": -0.14205434655663154,
+          "stressMean": -0.2344009542541267,
+          "drawdown": 39.31144180772456
+        },
+        "LONG2": {
+          "n": 52,
+          "total": -6.926676026941821,
+          "mean": -0.13320530821041962,
+          "stressMean": -0.21232158418661853,
+          "drawdown": 10.381691825419082
+        },
+        "LONG3": {
+          "n": 10,
+          "total": -2.025699668366155,
+          "mean": -0.2025699668366155,
+          "stressMean": -0.28810383731751205,
+          "drawdown": 3.6060297250846203
+        },
+        "SHORT1": {
+          "n": 262,
+          "total": -30.015643632912223,
+          "mean": -0.11456352531645887,
+          "stressMean": -0.190089348642135,
+          "drawdown": 33.357063808087354
+        },
+        "SHORT2": {
+          "n": 49,
+          "total": -1.967806377178129,
+          "mean": -0.040159313819961816,
+          "stressMean": -0.10689924354405728,
+          "drawdown": 5.059750990341486
+        },
+        "SHORT3": {
+          "n": 6,
+          "total": 0.9748892864280722,
+          "mean": 0.16248154773801202,
+          "stressMean": 0.11598340560076657,
+          "drawdown": 0.4745326937908779
+        }
+      },
+      "symbol": {
+        "BTCUSDT": {
+          "n": 122,
+          "total": -23.048553249776322,
+          "mean": -0.1889225676211174,
+          "stressMean": -0.307609349671138,
+          "drawdown": 26.308763689862317
+        },
+        "ETHUSDT": {
+          "n": 126,
+          "total": -4.256380730164597,
+          "mean": -0.03378079944575077,
+          "stressMean": -0.11376869822963004,
+          "drawdown": 10.975072813887948
+        },
+        "SOLUSDT": {
+          "n": 132,
+          "total": -5.067437061103409,
+          "mean": -0.038389674705328856,
+          "stressMean": -0.10123013883422821,
+          "drawdown": 8.712685106018416
+        },
+        "XRPUSDT": {
+          "n": 131,
+          "total": -30.66631838451024,
+          "mean": -0.23409403346954383,
+          "stressMean": -0.2949603396407345,
+          "drawdown": 32.89145973195785
+        },
+        "BNBUSDT": {
+          "n": 127,
+          "total": -13.714322751583271,
+          "mean": -0.10798679331955331,
+          "stressMean": -0.1977307109537407,
+          "drawdown": 14.629123404013766
+        }
+      },
+      "grade": {
+        "B": {
+          "n": 275,
+          "total": -45.99787257486265,
+          "mean": -0.1672649911813187,
+          "stressMean": -0.2567414099424981,
+          "drawdown": 46.6874637444293
+        },
+        "A": {
+          "n": 333,
+          "total": -26.155056742967048,
+          "mean": -0.07854371394284398,
+          "stressMean": -0.1527788598333992,
+          "drawdown": 33.85078622819876
+        },
+        "C": {
+          "n": 30,
+          "total": -4.6000828593081815,
+          "mean": -0.15333609531027273,
+          "stressMean": -0.2499310562760925,
+          "drawdown": 6.121750064176557
+        }
+      },
+      "month": {
+        "2026-08": {
+          "n": 67,
+          "total": -1.8250093206216729,
+          "mean": -0.027238945083905564,
+          "stressMean": -0.09779588422686945,
+          "drawdown": 7.85256140365853
+        },
+        "2026-09": {
+          "n": 177,
+          "total": -27.59762971616855,
+          "mean": -0.15591881195575452,
+          "stressMean": -0.2399983011492901,
+          "drawdown": 32.557654963843696
+        },
+        "2026-10": {
+          "n": 183,
+          "total": -23.52467553449115,
+          "mean": -0.12855013953273853,
+          "stressMean": -0.22686633949913584,
+          "drawdown": 23.52467553449115
+        },
+        "2026-11": {
+          "n": 211,
+          "total": -23.80569760585645,
+          "mean": -0.11282321140216328,
+          "stressMean": -0.18212614252144638,
+          "drawdown": 25.492911709511056
+        }
+      }
+    },
+    "5": {
+      "missing": 3,
+      "policies": {
+        "all": {
+          "n": 638,
+          "total": -71.9121154167978,
+          "mean": -0.11271491444639155,
+          "stressMean": -0.19456747380195716,
+          "drawdown": 73.60631606918905,
+          "candidates": 641,
+          "batches": 357,
+          "base": {
+            "accepted": 484,
+            "changePct": -11.884693403599954,
+            "drawdownPct": 13.387934022092463
+          },
+          "stress": {
+            "accepted": 484,
+            "changePct": -20.01915687975837,
+            "drawdownPct": 20.870510543914044
+          }
+        },
+        "first": {
+          "n": 521,
+          "total": -63.044896226424406,
+          "mean": -0.12100747836165913,
+          "stressMean": -0.20488782239644465,
+          "drawdown": 65.4710251277258,
+          "candidates": 523,
+          "batches": 308,
+          "base": {
+            "accepted": 480,
+            "changePct": -11.88312965501882,
+            "drawdownPct": 13.386396950946555
+          },
+          "stress": {
+            "accepted": 480,
+            "changePct": -19.95408202947293,
+            "drawdownPct": 20.80612838090312
+          }
+        },
+        "2h": {
+          "n": 536,
+          "total": -63.1421830353564,
+          "mean": -0.11780258028984404,
+          "stressMean": -0.2014025500750239,
+          "drawdown": 65.38440796678296,
+          "candidates": 538,
+          "batches": 317,
+          "base": {
+            "accepted": 482,
+            "changePct": -11.69229047381225,
+            "drawdownPct": 13.19881347206766
+          },
+          "stress": {
+            "accepted": 482,
+            "changePct": -19.81250232583396,
+            "drawdownPct": 20.666055718134956
+          }
+        },
+        "4h": {
+          "n": 485,
+          "total": -55.595274255642295,
+          "mean": -0.11462943145493257,
+          "stressMean": -0.19957728159909402,
+          "drawdown": 60.02641641894273,
+          "candidates": 487,
+          "batches": 292,
+          "base": {
+            "accepted": 483,
+            "changePct": -11.88707102252269,
+            "drawdownPct": 13.390271079012095
+          },
+          "stress": {
+            "accepted": 483,
+            "changePct": -20.005481926361085,
+            "drawdownPct": 20.85698115314435
+          }
+        }
+      },
+      "batchMean": -0.12651694667078012,
+      "direction": {
+        "LONG": {
+          "n": 321,
+          "total": -48.366899921062426,
+          "mean": -0.150675700688668,
+          "stressMean": -0.24066744518283717,
+          "drawdown": 50.47463065305609
+        },
+        "SHORT": {
+          "n": 317,
+          "total": -23.54521549573537,
+          "mean": -0.07427512774679927,
+          "stressMean": -0.14788579931217027,
+          "drawdown": 32.09098056778352
+        }
+      },
+      "run": {
+        "1": {
+          "n": 521,
+          "total": -63.044896226424406,
+          "mean": -0.12100747836165913,
+          "stressMean": -0.20488782239644465,
+          "drawdown": 65.4710251277258
+        },
+        "2": {
+          "n": 101,
+          "total": -9.124993894973485,
+          "mean": -0.09034647420765828,
+          "stressMean": -0.16347215056122485,
+          "drawdown": 11.229565856509078
+        },
+        "3": {
+          "n": 16,
+          "total": 0.2577747046001154,
+          "mean": 0.016110919037507214,
+          "stressMean": -0.05480035065108454,
+          "drawdown": 3.3468439384777304
+        }
+      },
+      "directionRun": {
+        "LONG1": {
+          "n": 259,
+          "total": -39.504091899315156,
+          "mean": -0.15252545134870718,
+          "stressMean": -0.24486410798049715,
+          "drawdown": 42.34375088021898
+        },
+        "LONG2": {
+          "n": 52,
+          "total": -7.732250707999838,
+          "mean": -0.14869712899999687,
+          "stressMean": -0.22784757171291894,
+          "drawdown": 11.229565856509078
+        },
+        "LONG3": {
+          "n": 10,
+          "total": -1.1305573137474039,
+          "mean": -0.11305573137474038,
+          "stressMean": -0.1986372207670179,
+          "drawdown": 3.3468439384777304
+        },
+        "SHORT1": {
+          "n": 262,
+          "total": -23.54080432710925,
+          "mean": -0.08985039819507347,
+          "stressMean": -0.16536928054045372,
+          "drawdown": 30.262883137282483
+        },
+        "SHORT2": {
+          "n": 49,
+          "total": -1.3927431869736413,
+          "mean": -0.028423330346400842,
+          "stressMean": -0.09515537709412077,
+          "drawdown": 5.264262423546671
+        },
+        "SHORT3": {
+          "n": 6,
+          "total": 1.3883320183475194,
+          "mean": 0.23138866972458658,
+          "stressMean": 0.18492776620880438,
+          "drawdown": 0.26583214981045367
+        }
+      },
+      "symbol": {
+        "BTCUSDT": {
+          "n": 122,
+          "total": -24.50070269721769,
+          "mean": -0.2008254319444073,
+          "stressMean": -0.3195016670513032,
+          "drawdown": 28.14979386465647
+        },
+        "ETHUSDT": {
+          "n": 126,
+          "total": -5.777408640697731,
+          "mean": -0.04585244952934707,
+          "stressMean": -0.12583212456573442,
+          "drawdown": 11.866266332590687
+        },
+        "SOLUSDT": {
+          "n": 132,
+          "total": -2.7528091144914693,
+          "mean": -0.02085461450372325,
+          "stressMean": -0.08368245218481785,
+          "drawdown": 8.61559752395247
+        },
+        "XRPUSDT": {
+          "n": 131,
+          "total": -28.20486450753897,
+          "mean": -0.21530430921785473,
+          "stressMean": -0.27616552243924936,
+          "drawdown": 30.41365880772253
+        },
+        "BNBUSDT": {
+          "n": 127,
+          "total": -10.676330456851913,
+          "mean": -0.08406559414844025,
+          "stressMean": -0.17382858332416973,
+          "drawdown": 11.66707675377802
+        }
+      },
+      "grade": {
+        "B": {
+          "n": 275,
+          "total": -45.303375651763524,
+          "mean": -0.16473954782459463,
+          "stressMean": -0.254217202020482,
+          "drawdown": 45.96442204164424
+        },
+        "A": {
+          "n": 333,
+          "total": -22.75574570757524,
+          "mean": -0.06833557269542115,
+          "stressMean": -0.14256359798626514,
+          "drawdown": 30.782083498853563
+        },
+        "C": {
+          "n": 30,
+          "total": -3.8529940574590418,
+          "mean": -0.12843313524863473,
+          "stressMean": -0.22502132001966393,
+          "drawdown": 5.5186831377115135
+        }
+      },
+      "month": {
+        "2026-08": {
+          "n": 67,
+          "total": -2.8709236664290794,
+          "mean": -0.04284960696162805,
+          "stressMean": -0.1134297020960158,
+          "drawdown": 9.239892726538432
+        },
+        "2026-09": {
+          "n": 177,
+          "total": -30.48531424447483,
+          "mean": -0.17223341381059226,
+          "stressMean": -0.25630136616901705,
+          "drawdown": 34.7200384394949
+        },
+        "2026-10": {
+          "n": 183,
+          "total": -15.705054077777227,
+          "mean": -0.08581996763812692,
+          "stressMean": -0.18413787336934193,
+          "drawdown": 17.536584558552487
+        },
+        "2026-11": {
+          "n": 211,
+          "total": -22.850823428116648,
+          "mean": -0.10829774136548175,
+          "stressMean": -0.17759092704601898,
+          "drawdown": 25.00968343446342
+        }
+      }
+    },
+    "15": {
+      "missing": 3,
+      "policies": {
+        "all": {
+          "n": 638,
+          "total": -59.3534164279949,
+          "mean": -0.09303043327271929,
+          "stressMean": -0.1748836650054585,
+          "drawdown": 61.9845443996308,
+          "candidates": 641,
+          "batches": 357,
+          "base": {
+            "accepted": 484,
+            "changePct": -10.50094322072313,
+            "drawdownPct": 12.116737771052232
+          },
+          "stress": {
+            "accepted": 484,
+            "changePct": -18.763037087191677,
+            "drawdownPct": 20.006291877366433
+          }
+        },
+        "first": {
+          "n": 521,
+          "total": -54.199643434507614,
+          "mean": -0.1040300257860031,
+          "stressMean": -0.18790683501551877,
+          "drawdown": 57.799832155579615,
+          "candidates": 523,
+          "batches": 308,
+          "base": {
+            "accepted": 480,
+            "changePct": -10.622383596939585,
+            "drawdownPct": 12.235985691782103
+          },
+          "stress": {
+            "accepted": 480,
+            "changePct": -18.808867027715763,
+            "drawdownPct": 20.051420434049383
+          }
+        },
+        "2h": {
+          "n": 536,
+          "total": -53.13181692328343,
+          "mean": -0.09912652411060341,
+          "stressMean": -0.18272338501041366,
+          "drawdown": 56.73200564435543,
+          "candidates": 538,
+          "batches": 317,
+          "base": {
+            "accepted": 482,
+            "changePct": -10.34975793629286,
+            "drawdownPct": 11.968281949562288
+          },
+          "stress": {
+            "accepted": 482,
+            "changePct": -18.59334078131988,
+            "drawdownPct": 19.83919261276238
+          }
+        },
+        "4h": {
+          "n": 485,
+          "total": -45.45489454980721,
+          "mean": -0.09372143206145817,
+          "stressMean": -0.1786661377335436,
+          "drawdown": 49.63389335492723,
+          "candidates": 487,
+          "batches": 292,
+          "base": {
+            "accepted": 483,
+            "changePct": -10.502129471631775,
+            "drawdownPct": 12.117902605670894
+          },
+          "stress": {
+            "accepted": 483,
+            "changePct": -18.74803551877349,
+            "drawdownPct": 19.991519893747178
+          }
+        }
+      },
+      "batchMean": -0.1089709174826937,
+      "direction": {
+        "LONG": {
+          "n": 321,
+          "total": -41.95142670140567,
+          "mean": -0.13068980280811737,
+          "stressMean": -0.2206785670033733,
+          "drawdown": 46.55396210891198
+        },
+        "SHORT": {
+          "n": 317,
+          "total": -17.40198972658923,
+          "mean": -0.05489586664539189,
+          "stressMean": -0.1285109093545731,
+          "drawdown": 31.11824744148731
+        }
+      },
+      "run": {
+        "1": {
+          "n": 521,
+          "total": -54.199643434507614,
+          "mean": -0.1040300257860031,
+          "stressMean": -0.18790683501551877,
+          "drawdown": 57.799832155579615
+        },
+        "2": {
+          "n": 101,
+          "total": -6.515888741372548,
+          "mean": -0.06451374991457968,
+          "stressMean": -0.13766041594563505,
+          "drawdown": 9.723440733739771
+        },
+        "3": {
+          "n": 16,
+          "total": 1.3621157478853023,
+          "mean": 0.0851322342428314,
+          "stressMean": 0.014211548756998892,
+          "drawdown": 2.8169651014357804
+        }
+      },
+      "directionRun": {
+        "LONG1": {
+          "n": 259,
+          "total": -36.2231848236628,
+          "mean": -0.13985785646201854,
+          "stressMean": -0.2321870453640201,
+          "drawdown": 40.279216798454506
+        },
+        "LONG2": {
+          "n": 52,
+          "total": -4.933099063605826,
+          "mean": -0.09486728968472742,
+          "stressMean": -0.17403785670749805,
+          "drawdown": 9.723440733739771
+        },
+        "LONG3": {
+          "n": 10,
+          "total": -0.7951428141370269,
+          "mean": -0.07951428141370269,
+          "stressMean": -0.16514067100117413,
+          "drawdown": 2.8169651014357804
+        },
+        "SHORT1": {
+          "n": 262,
+          "total": -17.976458610844844,
+          "mean": -0.06861243744597269,
+          "stressMean": -0.1441336499763517,
+          "drawdown": 28.641903666336738
+        },
+        "SHORT2": {
+          "n": 49,
+          "total": -1.5827896777667223,
+          "mean": -0.03230183015850454,
+          "stressMean": -0.0990557849330457,
+          "drawdown": 6.855868606128826
+        },
+        "SHORT3": {
+          "n": 6,
+          "total": 2.1572585620223292,
+          "mean": 0.3595430936703882,
+          "stressMean": 0.3131319150206205,
+          "drawdown": 0
+        }
+      },
+      "symbol": {
+        "BTCUSDT": {
+          "n": 122,
+          "total": -24.73708719665045,
+          "mean": -0.20276300980861023,
+          "stressMean": -0.32144494707366505,
+          "drawdown": 26.191290169347276
+        },
+        "ETHUSDT": {
+          "n": 126,
+          "total": -4.528865505870152,
+          "mean": -0.03594337703071549,
+          "stressMean": -0.11593131410124825,
+          "drawdown": 11.83685660658631
+        },
+        "SOLUSDT": {
+          "n": 132,
+          "total": -0.1536192999227751,
+          "mean": -0.0011637825751725386,
+          "stressMean": -0.06398608057024967,
+          "drawdown": 9.908288184500368
+        },
+        "XRPUSDT": {
+          "n": 131,
+          "total": -22.54204311184223,
+          "mean": -0.17207666497589488,
+          "stressMean": -0.2329321754946999,
+          "drawdown": 25.866254918684916
+        },
+        "BNBUSDT": {
+          "n": 127,
+          "total": -7.391801313709278,
+          "mean": -0.05820315995046676,
+          "stressMean": -0.1479674923516488,
+          "drawdown": 9.979285499312253
+        }
+      },
+      "grade": {
+        "B": {
+          "n": 275,
+          "total": -37.247107414294675,
+          "mean": -0.13544402696107155,
+          "stressMean": -0.22492288344378472,
+          "drawdown": 38.36218091732151
+        },
+        "A": {
+          "n": 333,
+          "total": -19.514909794570418,
+          "mean": -0.05860333271642768,
+          "stressMean": -0.13283150283895603,
+          "drawdown": 24.46923707140073
+        },
+        "C": {
+          "n": 30,
+          "total": -2.59139921912978,
+          "mean": -0.08637997397099267,
+          "stressMean": -0.18296982936897785,
+          "drawdown": 5.359703619567449
+        }
+      },
+      "month": {
+        "2026-08": {
+          "n": 67,
+          "total": -4.15311683849431,
+          "mean": -0.06198681848498971,
+          "stressMean": -0.13256320131169222,
+          "drawdown": 9.5194603708608
+        },
+        "2026-09": {
+          "n": 177,
+          "total": -28.08448768951364,
+          "mean": -0.15866942197465334,
+          "stressMean": -0.2427367897667233,
+          "drawdown": 32.05633192570639
+        },
+        "2026-10": {
+          "n": 183,
+          "total": -3.6519628020726507,
+          "mean": -0.0199560808856429,
+          "stressMean": -0.11827082515866998,
+          "drawdown": 13.373626564438146
+        },
+        "2026-11": {
+          "n": 211,
+          "total": -23.46384909791427,
+          "mean": -0.11120307629343255,
+          "stressMean": -0.18050270612726294,
+          "drawdown": 25.65315685250262
+        }
+      }
+    }
+  }
+}
