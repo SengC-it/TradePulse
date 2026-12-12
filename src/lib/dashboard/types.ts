@@ -118,6 +118,8 @@ export type DashboardOverview = Readonly<{
   missingScanHours: number;
   reviewStateCounts: Readonly<Record<DashboardReviewStatus, number>>;
   reviewMetrics: ReviewMetrics;
+  costs: ReturnType<typeof import("./metrics").costScenarios>;
+  lastReviewTime: string | null;
   latestEvent: Readonly<{
     eventTime: string;
     level: string;

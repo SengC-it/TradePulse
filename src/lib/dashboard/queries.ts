@@ -3,7 +3,7 @@ import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "../conf
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
 import { readCompleteRange } from "../supabase/read-pages.ts";
 import { hasDashboardAccess } from "./access.ts";
-import { calculateReviewMetrics, countPendingReviews } from "./metrics.ts";
+import { calculateReviewMetrics, costScenarios, countPendingReviews } from "./metrics.ts";
 import type {
   DashboardAdvisory,
   DashboardBacktestSummary,
@@ -243,6 +243,8 @@ export async function getOverview(): Promise<DashboardOverview> {
     missingScanHours: 0,
     reviewStateCounts: { NO_REVIEW: 0, WAITING_ENTRY: 0, OPEN: 0, TP: 0, SL: 0, NO_ENTRY: 0, AMBIGUOUS: 0 },
     reviewMetrics: calculateReviewMetrics([]),
+    costs: costScenarios([]),
+    lastReviewTime: null,
     latestEvent: null,
     backtestRunCount: 0,
     backtestSignalCount: 0,
@@ -252,13 +254,14 @@ export async function getOverview(): Promise<DashboardOverview> {
     const day = localDayBounds();
     const hourEnd = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const hourStart = hourEnd - 24 * 3_600_000;
-    const [scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
+    const [lastReview, scans, evaluations, formalSignals, sentEmails, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
+      client.from("tp_review_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("id", { count: "exact", head: true }).gte("scheduled_for", day.start).lt("scheduled_for", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).eq("status", "FORMAL_SIGNAL").gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true }).eq("delivery_status", "SENT").gte("sent_at", day.start).lt("sent_at", day.end),
-      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
-      readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select("signal_id,status,result_r,exit_candle_time", { count: "exact" }).order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id,direction,suggested_entry_reference,stop_loss", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select("signal_id,status,result_r,exit_candle_time,exit_reference", { count: "exact" }).order("signal_id").range(offset, offset + size - 1)),
       client.from("tp_scan_runs").select("status,completed_at,started_at,lease_expires_at").order("started_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_system_events").select("event_time,level,status,error_code").order("event_time", { ascending: false }).limit(1).maybeSingle(),
@@ -309,6 +312,14 @@ export async function getOverview(): Promise<DashboardOverview> {
       unknownDeliveries: unknownDeliveries.count,
       missingScanHours,
       reviewStateCounts,
+      lastReviewTime: lastReview.error ? null : stringValue(lastReview.data?.completed_at),
+      costs: costScenarios(sentReviews.flatMap((row, i) => {
+        if (row?.status !== "TP" && row?.status !== "SL") return [];
+        const advisory = sentAdvisoriesForPending.rows[i]!;
+        return [{ direction: String(advisory.direction), entry: finiteNumber(advisory.suggested_entry_reference),
+          stop: finiteNumber(advisory.stop_loss), exit: finiteNumber(row.exit_reference),
+          resultR: finiteNumber(row.result_r), exitCandleTime: stringValue(row.exit_candle_time) }];
+      })),
       reviewMetrics: calculateReviewMetrics(sentReviews.filter((row): row is NonNullable<typeof row> => row?.status === "TP" || row?.status === "SL").map((row) => ({
         resultR: finiteNumber(row.result_r),
         exitCandleTime: stringValue(row.exit_candle_time),

@@ -90,6 +90,18 @@ function baseStore(overrides: Partial<SignalReviewStore> = {}): SignalReviewStor
 }
 
 describe("M6 daily signal review engine", () => {
+  it.each([false, true])("records the completion clock on failure=%s", async (fail) => {
+    const store = baseStore();
+    if (fail) vi.mocked(store.loadSentAdvisories).mockRejectedValue(new Error("offline"));
+    const now = vi.fn().mockReturnValueOnce(baseTime).mockReturnValue(baseTime + 2500);
+    await runDailySignalReview({ dependencies: {
+      store, now, marketData: { getServerTime: vi.fn(), getClosedCandles: vi.fn() },
+    } });
+    expect(store.completeDailyReviewRun).toHaveBeenCalledWith(expect.objectContaining({
+      completedAt: new Date(baseTime + 2500).toISOString(),
+    }));
+  });
+
   it("resolves LONG and SHORT entries using closed 1m candles", () => {
     const long = evaluateReview({
       advisory: advisory(),

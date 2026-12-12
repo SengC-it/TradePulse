@@ -378,6 +378,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
   }
 
   let completedCycleReturn: CompletedCycleReturn | undefined;
+  let openCounts: Map<string, number> | undefined;
   for (const advisory of advisories) {
     try {
       if (!evidenceSaved) { signalsSkipped += 1; continue; }
@@ -394,6 +395,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
       }
 
       if (!completedCycleReturn) {
+        const counts = dependencies.store.openCounts?.().catch(() => undefined);
         try {
           completedCycleReturn = await dependencies.loadCompletedCycleReturn?.(advisory.strategyVersion, new Date(now()).toISOString())
             ?? { status: "UNAVAILABLE" };
@@ -401,6 +403,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
           completedCycleReturn = { status: "UNAVAILABLE" };
           errors.push("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
         }
+        openCounts = await counts;
       }
       let delivery: { emailMessageId: string };
       const deliveryOwner = { signalId: advisory.signalId, executionToken: begin.executionToken };
@@ -426,7 +429,8 @@ export async function runSignalAdvisoryScan(input: Readonly<{
         const sameDirectionPeers = advisories
           .filter(peer => peer.direction === advisory.direction && peer.signalTime === advisory.signalTime && peer.symbol !== advisory.symbol)
           .map(peer => peer.symbol);
-        delivery = await dependencies.sendSignalEmail({ ...advisory, sameDirectionPeers }, completedCycleReturn);
+        const openSameDirection = openCounts ? openCounts.get(advisory.symbol + advisory.direction) ?? 0 : undefined;
+        delivery = await dependencies.sendSignalEmail({ ...advisory, sameDirectionPeers, openSameDirection }, completedCycleReturn);
       } catch (error) {
         const failureClass = classifySmtpFailure(error);
         errors.push(failureClass);

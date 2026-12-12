@@ -169,6 +169,7 @@ function displayTime(value: string | Date): string {
 
 export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date()): RenderedSignalEmail {
   const direction = displayDirection(advisory.direction);
+  const remaining = Math.max(0, Math.floor((Date.parse(advisory.signalValidUntil) - generatedAt.getTime()) / 60000));
   const performance = completedCycleReturn?.status === "AVAILABLE"
     && completedCycleReturn.strategyVersion === advisory.strategyVersion
     && Number.isFinite(completedCycleReturn.rate) && completedCycleReturn.rate >= -1
@@ -187,24 +188,27 @@ export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCyc
       `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
       `信号收盘时间：${displayTime(advisory.signalTime)}`,
       `邮件生成时间：${displayTime(generatedAt)}`,
+      `生成时入场参考剩余整分钟：${remaining}，请按下方失效时间核对。`,
+      `最近复盘已记录的同币同向未结束周期：${advisory.openSameDirection ?? "未知"}（不含尚未复盘的提醒，非实际持仓）`,
       `信号收盘参考价：${displayPrice(advisory.currentReferencePrice)}`,
       `参考进场：${displayPrice(advisory.suggestedEntryReference)}`,
       `止损：${displayPrice(advisory.stopLoss)}`,
       `止盈：${displayPrice(advisory.takeProfit)}`,
       `规则评分：${displayScore(advisory.score)}分（不是胜率或盈利概率）`,
       ...(advisory.sameDirectionPeers?.length
-        ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`]
+        ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`, "同向候选可能同时回落，请留意风险集中。"]
         : []),
       `入场参考有效至：${displayTime(advisory.signalValidUntil)}`,
       "有效期只表示入场参考时段，不是已持有时的平仓期限。",
       "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
-      `此策略模型已完成周期理论复合收益：${returnText}`,
-      ...(performance ? [`统计范围：${advisory.strategyVersion} 全部币种及多空，已完成 ${performance.cycles} 个周期；截至 ${new Date(performance.asOf).toISOString()}（UTC）`] : []),
-      "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
       "",
       "仅供参考，请自行决定是否交易。",
       "是否开仓、开多少、何时平仓均由你人工决定。",
       "系统不会自动下单或替你做交易决定。",
+      "",
+      "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
+      `此策略模型已完成周期理论复合收益：${returnText}`,
+      ...(performance ? [`统计范围：${advisory.strategyVersion} 全部币种及多空，已完成 ${performance.cycles} 个周期；查询时间 ${new Date(performance.asOf).toISOString()}（UTC），仅含已入库复盘。`] : []),
     ].join("\n"),
   };
 }

@@ -316,6 +316,13 @@ function dependencies(input: {
   };
 }
 
+it("warns about correlated alerts and keeps the return below the risk disclosure", () => {
+  const email = renderSignalAdvisoryEmail({ ...exampleAdvisory("LONG"), sameDirectionPeers: ["ETHUSDT"], openSameDirection: 22 });
+  expect(email.text).toContain("未结束周期：22");
+  expect(email.text).toContain("风险集中");
+  expect(email.text.indexOf("不代表账户收益")).toBeLessThan(email.text.indexOf("理论复合收益"));
+});
+
 function exampleAdvisory(direction: "LONG" | "SHORT"): SignalAdvisory {
   return {
     signalId: buildDeterministicSignalId({
@@ -498,6 +505,8 @@ describe("signal advisory identity and email", () => {
           "策略模型：4H趋势＋1H回踩突破（baseline-001）",
           "信号收盘时间：2026-08-23 08:00:00（Asia/Shanghai）",
           "邮件生成时间：2026-08-23 08:05:55（Asia/Shanghai）",
+          "生成时入场参考剩余整分钟：54，请按下方失效时间核对。",
+          "最近复盘已记录的同币同向未结束周期：未知（不含尚未复盘的提醒，非实际持仓）",
           "信号收盘参考价：100",
           "参考进场：100",
           `止损：${advisory.stopLoss}`,
@@ -506,12 +515,13 @@ describe("signal advisory identity and email", () => {
           "入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）",
           "有效期只表示入场参考时段，不是已持有时的平仓期限。",
           "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
-          "此策略模型已完成周期理论复合收益：暂不可用",
-          "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
           "",
           "仅供参考，请自行决定是否交易。",
           "是否开仓、开多少、何时平仓均由你人工决定。",
           "系统不会自动下单或替你做交易决定。",
+          "",
+          "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
+          "此策略模型已完成周期理论复合收益：暂不可用",
         ].join("\n"));
         expect(rendered.text).not.toContain("当前价格：");
         expect(advisory).toEqual(before);

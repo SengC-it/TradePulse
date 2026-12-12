@@ -1,6 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import { SupabaseSignalAdvisoryStore } from "@/lib/signal-advisory/store";
+import { createHealthPayload } from "@/lib/health";
+import { RESEARCH_SYMBOLS } from "@/lib/config/constants";
 
 function setup(body: unknown = [], status = 200) {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -11,6 +13,44 @@ function setup(body: unknown = [], status = 200) {
 }
 
 describe("fenced advisory persistence HTTP contract", () => {
+  it("detects missing slots, incomplete directions, old reviews and uncertain deliveries", async () => {
+    const { store, fetch } = setup();
+    const now = Date.parse("2026-12-12T16:31:00Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const slots = Array.from({ length: 24 }, (_, i) => ({
+        run_key: "hourly-1h:" + new Date(now - 31 * 60000 - i * 3600000).toISOString(),
+        tp_signal_evaluations: RESEARCH_SYMBOLS.flatMap(symbol => ["LONG", "SHORT"].map(direction => ({ symbol, direction }))),
+      }));
+      fetch.mockImplementation(async (url, init) => {
+        if (init?.method === "HEAD") return new Response(null, { headers: { "content-range": "*/0" } });
+        return Response.json(String(url).includes("run_key=") ? slots : [{
+          completed_at: "2026-12-12T16:16:00Z", event_time: "2026-08-26T00:00:00Z", error_code: "SMTP_DELIVERY_FAILED",
+        }]);
+      });
+      const advisory = await store.getHealth();
+      const status = (overrides = {}) => createHealthPayload({ environment: "production", version: "test",
+        databaseConfigured: true, advisory: { ...advisory, ...overrides } }).status;
+      expect(status()).toBe("ok");
+      expect(status({ recentUnknown: 1 })).toBe("degraded");
+      expect(status({ lastReview: "2026-12-11T16:15:00Z" })).toBe("degraded");
+      slots.pop();
+      slots[0]!.tp_signal_evaluations.pop();
+      expect((await store.getHealth()).incompleteHours).toBe(2);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("counts only open reviews by symbol and direction", async () => {
+    const { store, fetch } = setup();
+    fetch.mockImplementation(async url => {
+      expect(new URL(String(url)).searchParams.get("status")).toBe("eq.OPEN");
+      return Response.json(["LONG", "SHORT", "LONG"].map(direction => ({
+        tp_signal_advisories: { symbol: "BTCUSDT", direction },
+      })), { headers: { "content-range": "0-2/3" } });
+    });
+    expect(await store.openCounts()).toEqual(new Map([["BTCUSDTLONG", 2], ["BTCUSDTSHORT", 1]]));
+  });
+
   it("rejects empty completion and delivery writes, using execution and status predicates", async () => {
     const { store, fetch } = setup();
     await expect(store.completeScanRun({ scanId: "scan", executionToken: "owner", status: "SUCCEEDED", symbolsRequested: 5, symbolsCompleted: 5, signalsGenerated: 0, signalsSent: 0, signalsSkipped: 0, completedAt: "2026-10-18T00:06Z" })).rejects.toThrow("SCAN_OWNERSHIP_LOST");

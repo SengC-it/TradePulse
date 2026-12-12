@@ -67,6 +67,20 @@ function database(tables: Record<string, Row[]>, cap = 127, failTable?: string) 
   return { client, fetch };
 }
 
+  it("separates direction and applies costs to both reference notionals", async () => {
+    const rows = advisories(2);
+    rows[1]!.direction = "SHORT";
+    rows[1]!.stop_loss = 102;
+    database({ tp_signal_advisories: rows, tp_advisory_reviews: rows.map((a,i) => ({
+      signal_id: a.signal_id, status: i ? "SL" : "TP", exit_candle_time: NOW,
+      result_r: i ? -1 : 2, exit_reference: i ? 102 : 104,
+    })) });
+    const [all, long, short] = (await getOverview()).costs;
+    expect(all?.base.cumulativeR).toBeCloseTo(.797);
+    expect(long?.base.averageR).toBeCloseTo(1.898);
+    expect(short?.stress.maxDrawdownR).toBeCloseTo(-1.1515);
+  });
+
 function advisories(n: number): Row[] {
   return Array.from({ length: n }, (_, i) => ({
     signal_id: `signal-${String(i).padStart(4, "0")}`, symbol: "BTCUSDT", direction: "LONG", strategy_version: "baseline-001",

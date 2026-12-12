@@ -15,6 +15,23 @@ export function countPendingReviews(
   return sentSignalIds.filter((signalId) => !COMPLETED_REVIEW_STATUSES.has(statusBySignalId.get(signalId) ?? "")).length;
 }
 
+export function costScenarios(rows: readonly {
+  direction: string; entry: number | null; stop: number | null; exit: number | null;
+  resultR: number | null; exitCandleTime: string | null;
+}[]) {
+  return ["全部", "LONG", "SHORT"].map(direction => {
+    const sample = rows.filter(row => direction === "全部" || direction === row.direction);
+    const invalid = sample.some(row => !row.entry || !row.stop || !row.exit ||
+      Math.min(row.entry, row.stop, row.exit) <= 0 || row.entry === row.stop ||
+      row.resultR === null || !Number.isFinite(Date.parse(row.exitCandleTime ?? "")));
+    const metrics = (bp: number) => calculateReviewMetrics(invalid ? [] : sample.map(row => ({
+      resultR: row.resultR! - bp * (row.entry! + row.exit!) / (10000 * Math.abs(row.entry! - row.stop!)),
+      exitCandleTime: row.exitCandleTime,
+    })));
+    return { direction, count: sample.length, base: metrics(10), stress: metrics(15) };
+  });
+}
+
 export function calculateReviewMetrics(rows: readonly ResolvedResult[]): ReviewMetrics {
   const ordered = rows
     .map((row, index) => ({

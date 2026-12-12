@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { AdvisorySnapshot } from "./snapshot.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
-import { STRATEGY_VERSION } from "../config/constants.ts";
+import { RESEARCH_SYMBOLS, STRATEGY_VERSION } from "../config/constants.ts";
+import { DAILY_REVIEW_VERSION } from "../signal-review/types.ts";
+import { readCompleteRange } from "../supabase/read-pages.ts";
 import type {
   AdvisoryHealth,
   ScanRunBeginResult,
@@ -200,8 +202,36 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
     }
   }
 
+  async openCounts() {
+    const signal = AbortSignal.timeout(2000);
+    const { rows } = await readCompleteRange((offset, size) => this.client
+      .from("tp_advisory_reviews")
+      .select("signal_id,tp_signal_advisories!inner(symbol,direction)", { count: "exact" })
+      .eq("review_version", DAILY_REVIEW_VERSION).eq("status", "OPEN")
+      .eq("tp_signal_advisories.strategy_version", STRATEGY_VERSION)
+      .eq("tp_signal_advisories.delivery_status", "SENT")
+      .order("signal_id").range(offset, offset + size - 1).abortSignal(signal)
+      .returns<{ tp_signal_advisories: { symbol: string; direction: string } }[]>());
+    const counts = new Map<string, number>();
+    for (const { tp_signal_advisories: a } of rows) {
+      const key = a.symbol + a.direction;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   async getHealth(): Promise<AdvisoryHealth> {
-    const [scan, sent, error] = await Promise.all([
+    const hour = 3600000;
+    // Allow the :05 scan and :10 retry to finish before requiring this hour.
+    const latest = Math.floor((Date.now() - 15 * 60000) / hour) * hour;
+    const keys = Array.from({ length: 24 }, (_, i) => "hourly-1h:" + new Date(latest - i * hour).toISOString());
+    const [review, unknown, hours, scan, sent, error] = await Promise.all([
+      this.client.from("tp_review_runs").select("completed_at").eq("status", "SUCCEEDED")
+        .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+      this.client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true })
+        .eq("delivery_status", "UNKNOWN").gte("last_attempt_at", new Date(Date.now() - 24 * hour).toISOString()),
+      this.client.from("tp_scan_runs").select("run_key,tp_signal_evaluations(symbol,direction)")
+        .in("run_key", keys).eq("status", "SUCCEEDED"),
       this.client
         .from("tp_scan_runs")
         .select("completed_at")
@@ -218,21 +248,29 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
         .maybeSingle(),
       this.client
         .from("tp_system_events")
-        .select("message,error_code")
+        .select("event_time,error_code")
         .eq("level", "ERROR")
         .order("event_time", { ascending: false })
         .limit(1)
         .maybeSingle(),
     ]);
 
-    if (scan.error || sent.error || error.error) {
-      throw persistenceError("getHealth", scan.error ?? sent.error ?? error.error!);
-    }
+    const failure = scan.error ?? sent.error ?? error.error ?? review.error ?? unknown.error ?? hours.error;
+    if (failure) throw persistenceError("getHealth", failure);
+    const complete = new Set((hours.data ?? []).filter(row => {
+      const evaluations = row.tp_signal_evaluations;
+      return evaluations.length === 10 && RESEARCH_SYMBOLS.every(symbol =>
+        ["LONG", "SHORT"].every(direction => evaluations.some(e => e.symbol === symbol && e.direction === direction)));
+    }).map(row => row.run_key));
 
     return {
       lastSuccessfulScan: scan.data?.completed_at ?? null,
       lastEmailSent: sent.data?.sent_at ?? null,
-      lastError: error.data?.message ?? error.data?.error_code ?? null,
+      lastError: error.data?.error_code ?? null,
+      lastErrorAt: error.data?.event_time ?? null,
+      lastReview: review.data?.completed_at ?? null,
+      incompleteHours: keys.filter(key => !complete.has(key)).length,
+      recentUnknown: unknown.count ?? undefined,
       strategyVersion: STRATEGY_VERSION,
     };
   }

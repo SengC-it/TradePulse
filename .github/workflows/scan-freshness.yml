@@ -15,4 +15,5 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --max-time 30 https://tradepulse-coral.vercel.app/api/health |
             jq -e '(.advisory.lastSuccessfulScan | sub("\\.[0-9]+(Z|\\+00:00)$"; "Z") | sub("\\+00:00$"; "Z") | fromdateiso8601) as $last |
+              .status == "ok" and .database.connectivity == "ok" and
               .environment == "production" and .trading.enabled == false and now >= $last and now - $last <= 4500'

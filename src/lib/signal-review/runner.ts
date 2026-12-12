@@ -357,7 +357,7 @@ export async function runDailySignalReview(input: Readonly<{
       reviewsUpdated: updated,
       reviewsResolved: resolved,
       ...(errors.length > 0 ? { errorCode: errors[0] } : {}),
-      completedAt: isoAt(nowMs),
+      completedAt: isoAt(now()),
     });
 
     return {
@@ -381,7 +381,7 @@ export async function runDailySignalReview(input: Readonly<{
         reviewsUpdated: updated,
         reviewsResolved: resolved,
         errorCode: code,
-        completedAt: isoAt(nowMs),
+      completedAt: isoAt(now()),
       });
     } catch {
       // Preserve the original bounded failure; the run remains observable by its lease.

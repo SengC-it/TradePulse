@@ -22,6 +22,7 @@ export type SignalClaimResult =
 
 export type SignalAdvisory = Readonly<{
   sameDirectionPeers?: readonly ResearchSymbol[];
+  openSameDirection?: number;
   signalId: string;
   symbol: ResearchSymbol;
   direction: AdvisoryDirection;
@@ -84,6 +85,10 @@ export type SystemEventInput = Readonly<{
 }>;
 
 export type AdvisoryHealth = Readonly<{
+  lastErrorAt?: string | null;
+  lastReview?: string | null;
+  incompleteHours?: number;
+  recentUnknown?: number;
   lastSuccessfulScan: string | null;
   lastEmailSent: string | null;
   lastError: string | null;
@@ -116,6 +121,7 @@ export type SignalAdvisoryStore = Readonly<{
   recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[]): Promise<void>;
   recordSystemEvent(input: SystemEventInput): Promise<void>;
   getHealth(): Promise<AdvisoryHealth>;
+  openCounts?(): Promise<Map<string, number>>;
 }>;
 
 export type SignalAdvisoryScanDependencies = Readonly<{
