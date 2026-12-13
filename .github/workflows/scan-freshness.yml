@@ -2,18 +2,19 @@ name: Production scan freshness
 on:
   workflow_dispatch:
   schedule:
-    - cron: "25 * * * *"
-permissions: {}
+    - cron: "19,49 * * * *"
+permissions:
+  contents: read
+concurrency:
+  group: production-scan-freshness
+  cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
-      - name: Verify the latest successful database scan
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --max-time 30 https://tradepulse-coral.vercel.app/api/health |
-            jq -e '(.advisory.lastSuccessfulScan | sub("\\.[0-9]+(Z|\\+00:00)$"; "Z") | sub("\\+00:00$"; "Z") | fromdateiso8601) as $last |
-              .status == "ok" and .database.connectivity == "ok" and
-              .environment == "production" and .trading.enabled == false and now >= $last and now - $last <= 4500'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify production health with one retry
+        run: node ops/health-watch.mjs github
