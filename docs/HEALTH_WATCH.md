@@ -14,7 +14,7 @@
 
 管理员无需提供邮箱密码。已授权的本机 Codex 自动化每 15 分钟领取新事件，通过已连接 Gmail 向现有告警邮箱发送故障及恢复邮件。需要 Codex 和连接可用，会消耗自动化用量。先以独占文件领取，再发送，结果不明不重发。领取后中断可能漏信，核验已发送邮箱及本地事件编号。GitHub 不代发该队列。
 
-- 初装只在项目指定 Windows 机器上执行 ops/install-health-watch.ps1。部署副本和事件状态位于 E:/Codex/TradePulse/.tmp/health-watch，独立于 Git 分支，避免覆盖状态。更新脚本时同时同步本机副本。
+- 初装只在项目指定 Windows 机器上执行 ops/install-health-watch.ps1。部署副本和事件状态位于 E:/Codex/TradePulse/.tmp/health-watch，独立于 Git 分支，避免覆盖状态。使用 -Update 更新副本及启动动作，不改变周期。计划任务无法继承终端临时环境，启动时仅沿用当前用户已启用的单一 HTTP 回环代理，不写系统配置，不携带代理凭据。
 - 只读检查使用 Get-ScheduledTaskInfo -TaskName TradePulse-Health-Watch 和 node ops/health-watch.mjs status E:/Codex/TradePulse/.tmp/health-watch。不要用 claim 做健康检查。
 - 回退时暂停对应本机任务和运维邮件自动化，恢复旧工作流。不要删除领取凭据或重新投递历史事件。
 - 验收覆盖单次失败、持续失败、重启、恢复、休眠间隔、时效边界与并行通道。用隔离队列核对重复领取，不向邮箱发送演练邮件。
