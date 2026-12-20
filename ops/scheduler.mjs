@@ -1,11 +1,15 @@
 const origin = "https://tradepulse-coral.vercel.app";
 
 export async function runScheduled(event, env, request = fetch) {
-  const review = ["15 16 * * *", "27 16 * * *"].includes(event.cron);
-  if (!review && !["5 * * * *", "10 * * * *", "22 * * * *"].includes(event.cron)) throw new Error("UNKNOWN_SCHEDULE");
+  // Accept prior single-minute triggers while Cloudflare propagates the grouped schedules.
+  const review = ["15,27 16 * * *", "15 16 * * *", "27 16 * * *"].includes(event.cron);
+  if (!review && !["5,10,22 * * * *", "5 * * * *", "10 * * * *", "22 * * * *"].includes(event.cron)) {
+    throw new Error("UNKNOWN_SCHEDULE");
+  }
   if (!env.CRON_SECRET) throw new Error("MISSING_CRON_SECRET");
   const time = new Date(event.scheduledTime);
-  if (!Number.isSafeInteger(event.scheduledTime) || time.getUTCMinutes() !== Number(event.cron.split(" ")[0])
+  const minutes = event.cron.split(" ")[0].split(",").map(Number);
+  if (!Number.isSafeInteger(event.scheduledTime) || !minutes.includes(time.getUTCMinutes())
       || (review && time.getUTCHours() !== 16)) throw new Error("INVALID_SCHEDULE_SLOT");
 
   const job = review ? "signal-review" : "signal-advisory";
