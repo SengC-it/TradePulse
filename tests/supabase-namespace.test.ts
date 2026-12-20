@@ -73,7 +73,8 @@ describe("TradePulse Supabase namespace collision guard", () => {
   });
 
   it("keeps runtime relations and fenced delivery RPCs in the tp namespace", () => {
-    for (const table of ["tp_scan_runs", "tp_signal_advisories", "tp_signal_evaluations", "tp_system_events", "tp_advisory_snapshots"]) {
+    expect(runtimeStore).toContain('.rpc("tp_record_evaluations"');
+    for (const table of ["tp_scan_runs", "tp_signal_advisories", "tp_system_events", "tp_advisory_snapshots"]) {
       expect(runtimeStore).toContain(`.from("${table}")`);
     }
     for (const rpc of ["tp_begin_advisory_scan", "tp_claim_advisory", "tp_start_advisory_delivery"]) {

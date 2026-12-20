@@ -4,6 +4,7 @@ node_modules/
 out/
 build/
 coverage/
+!src/app/dashboard/coverage/
 *.tsbuildinfo
 
 # Local environment and secrets

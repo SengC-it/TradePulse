@@ -11,8 +11,8 @@ import { mapStrategyEvaluations } from "./evaluations.ts";
 import { deliveryGroups, DIGEST_FROM, digestKey } from "./digest.ts";
 import { buildAdvisorySnapshot } from "./snapshot.ts";
 import { createSignalAdvisoryStore } from "./store.ts";
-import { loadCompletedCycleReturn, type CompletedCycleReturn } from "./completed-cycle-return.ts";
 import type {
+  AlertContext,
   SignalAdvisory,
   SignalAdvisoryScanDependencies,
   SignalAdvisoryScanResult,
@@ -122,20 +122,27 @@ function buildAdvisory(input: {
   });
 }
 
-function snapshotIsFresh(snapshot: MarketSnapshot): boolean {
-  if (snapshot.status !== "VALID" || !snapshot.serverTime) {
-    return false;
+function invalidSymbols(snapshot: MarketSnapshot, slot: Date): ResearchSymbol[] {
+  const clock = snapshot.serverTime;
+  if (!clock || !Number.isSafeInteger(clock.serverTime) ||
+      !Number.isFinite(clock.estimatedClockOffsetMs) || Math.abs(clock.estimatedClockOffsetMs) > 60_000 ||
+      Math.floor(clock.serverTime / INTERVAL_MS["1h"]) !== Math.floor(slot.getTime() / INTERVAL_MS["1h"])) {
+    return [...RESEARCH_SYMBOLS];
   }
-
-  return RESEARCH_SYMBOLS.every((symbol) => {
-    const dataset = datasetFor(snapshot, symbol);
-    const candle = dataset?.candles[dataset.candles.length - 1];
-    return Boolean(
-      dataset &&
-        candle &&
-        candle.closeTime < snapshot.serverTime!.serverTime &&
-        snapshot.serverTime!.serverTime - candle.closeTime < INTERVAL_MS["1h"],
-    );
+  return RESEARCH_SYMBOLS.filter(symbol => {
+    const item = snapshot.symbols[symbol];
+    if (!item || item.symbol !== symbol || item.status !== "VALID") return true;
+    return (["1h", "4h"] as const).some(timeframe => {
+      const period = INTERVAL_MS[timeframe];
+      const expected = Math.floor(clock.serverTime / period) * period - 1;
+      const dataset = item.datasets[timeframe];
+      const candles = dataset?.candles;
+      return !dataset || dataset.serverTime !== clock.serverTime || dataset.symbol !== symbol ||
+        dataset.timeframe !== timeframe || dataset.expectedLatestOpenTime !== expected - period + 1 ||
+        !candles?.length || candles.at(-1)?.closeTime !== expected ||
+        candles.some((bar, i) => bar.symbol !== symbol || bar.timeframe !== timeframe ||
+          bar.closeTime !== bar.openTime + period - 1 || (i > 0 && bar.openTime !== candles[i - 1]!.openTime + period));
+    });
   });
 }
 
@@ -206,6 +213,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
 
   const runKey = buildHourlyScanRunKey(scheduledDate);
   const nowIso = new Date(now()).toISOString();
+  if (buildHourlyScanRunKey(new Date(nowIso)) !== runKey) throw new Error("SCAN_SLOT_EXPIRED");
   const begin = await dependencies.store.beginScanRun({
     runKey,
     scheduledFor: scheduledDate.toISOString(),
@@ -215,6 +223,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
   if (begin.action !== "RUN") {
     return {
       outcome: "SKIPPED",
+      skipReason: begin.action,
       scanId: begin.scanId,
       runKey,
       strategyVersion: STRATEGY_VERSION,
@@ -275,7 +284,8 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     };
   }
 
-  if (!snapshotIsFresh(snapshot)) {
+  const invalid = invalidSymbols(snapshot, scheduledDate);
+  if (snapshot.status !== "VALID" || invalid.length) {
     errors.push("NO_SIGNAL_DATA_NOT_FRESH");
     await dependencies.store.completeScanRun({
       scanId: begin.scanId,
@@ -298,7 +308,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
         status: "NO_SIGNAL",
         errorCode: "NO_SIGNAL_DATA",
         scanId: begin.scanId,
-        metadata: { dataFreshness: "NO_SIGNAL", symbolsScanned: RESEARCH_SYMBOLS.length },
+        metadata: { dataFreshness: "NO_SIGNAL", symbolsScanned: RESEARCH_SYMBOLS.length, invalidSymbols: invalid },
       },
       errors,
     );
@@ -333,6 +343,8 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     }),
   ) as Parameters<typeof evaluateStrategy>[0]["datasets"];
   const strategyResult = evaluateStrategy({ evaluationTime, datasets });
+  if (strategyResult.evaluations.length !== RESEARCH_SYMBOLS.length * 2 ||
+      strategyResult.evaluations.some(e => e.status === "INVALID")) errors.push("INVALID_EVALUATIONS");
   try {
     await dependencies.store.recordStrategyEvaluations(
       mapStrategyEvaluations({
@@ -340,6 +352,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
         evaluatedAt: new Date(evaluationTime).toISOString(),
         evaluations: strategyResult.evaluations,
       }),
+      begin.executionToken,
     );
   } catch {
     errors.push("EVALUATION_PERSISTENCE_FAILED");
@@ -368,6 +381,19 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     return advisory ? [advisory] : [];
   });
   signalsGenerated = advisories.length;
+  // Optional presentation reads start before the snapshot write. A slow read
+  // cannot hold the SMTP path open, even with an unresponsive fetch adapter.
+  const firstCandidate = advisories[0];
+  let latestContext: AlertContext | undefined;
+  let latestPrevious: Set<string> | undefined;
+  if (firstCandidate) {
+    void dependencies.store.alertContext?.(firstCandidate.signalTime)
+      .then(value => { latestContext = value; }).catch(() => undefined);
+    if (Date.parse(firstCandidate.signalTime) >= DIGEST_FROM) {
+      void dependencies.store.previousSent?.(firstCandidate.signalTime)
+        .then(value => { latestPrevious = value; }).catch(() => undefined);
+    }
+  }
   let evidenceSaved = advisories.length === 0;
   if (advisories.length > 0) {
     try {
@@ -378,8 +404,8 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     }
   }
 
-  let completedCycleReturn: CompletedCycleReturn | undefined;
-  let openCounts: Map<string, number> | undefined;
+  let contextFrozen = false;
+  let context: AlertContext | undefined;
   let previous: Set<string> | undefined;
   let acceptedEmails = 0;
   const owner = (a: SignalAdvisory) => ({ signalId: a.signalId, executionToken: begin.executionToken });
@@ -397,22 +423,14 @@ export async function runSignalAdvisoryScan(input: Readonly<{
         const claim = await dependencies.store.claimSignal(advisory, begin.scanId, new Date(now()).toISOString(), begin.executionToken);
         if (claim !== "CLAIMED" && claim !== "RETRY_CLAIMED") {
           signalsSkipped += 1;
-          if (claim === "SKIPPED_UNKNOWN" || claim === "SKIPPED_CHANGED") errors.push(claim);
+          if (claim === "SKIPPED_EXPIRED" || claim === "SKIPPED_UNKNOWN" || claim === "SKIPPED_CHANGED") errors.push(claim);
           continue;
         }
-        if (!completedCycleReturn) {
-          const counts = dependencies.store.openCounts?.().catch(() => undefined);
-          const prior = Date.parse(advisory.signalTime) >= DIGEST_FROM
-            ? dependencies.store.previousSent?.(advisory.signalTime).catch(() => undefined) : undefined;
-          try {
-            completedCycleReturn = await dependencies.loadCompletedCycleReturn?.(advisory.strategyVersion, new Date(now()).toISOString())
-              ?? { status: "UNAVAILABLE" };
-          } catch {
-            completedCycleReturn = { status: "UNAVAILABLE" };
-            errors.push("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
-          }
-          openCounts = await counts;
-          previous = await prior;
+        if (!contextFrozen) {
+          // Freeze one batch snapshot without ever waiting for optional reads.
+          context = latestContext;
+          previous = latestPrevious;
+          contextFrozen = true;
         }
         if (now() >= expiry) {
           signalsSkipped += 1;
@@ -431,7 +449,9 @@ export async function runSignalAdvisoryScan(input: Readonly<{
           .filter(peer => peer.direction === advisory.direction && peer.signalTime === advisory.signalTime && peer.symbol !== advisory.symbol)
           .map(peer => peer.symbol);
         ready.push({ ...advisory, sameDirectionPeers, consecutive: previous?.has(key),
-          openSameDirection: openCounts ? openCounts.get(key) ?? 0 : undefined });
+          reviewThrough: context?.through,
+          recentSameDirection: context ? context.counts[key]?.recent ?? 0 : undefined,
+          openSameDirection: context ? context.counts[key]?.active ?? 0 : undefined });
       } catch (error) {
         errors.push(errorCode(error));
       }
@@ -445,7 +465,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
       failureClass = "ADVISORY_EXPIRED_BEFORE_SEND";
     } else {
       try {
-        delivery = await dependencies.sendSignalEmail(first, completedCycleReturn, ...peers);
+        delivery = await dependencies.sendSignalEmail(first, undefined, ...peers);
         acceptedEmails++;
       } catch (error) {
         failureClass = classifySmtpFailure(error);
@@ -490,6 +510,14 @@ export async function runSignalAdvisoryScan(input: Readonly<{
     }
   }
 
+  if (dependencies.store.checkCoverage && !errors.length) {
+    try {
+      const issue = await dependencies.store.checkCoverage(scheduledDate.toISOString());
+      if (issue !== null) errors.push("COVERAGE_" + issue);
+    } catch {
+      errors.push("COVERAGE_UNAVAILABLE");
+    }
+  }
   const completionStatus = errors.length > 0 ? "PARTIAL" : "SUCCEEDED";
   await dependencies.store.completeScanRun({
     scanId: begin.scanId,
@@ -527,7 +555,7 @@ export async function runSignalAdvisoryScan(input: Readonly<{
   );
 
   return {
-    outcome: signalsGenerated === 0 ? "NO_SIGNAL" : completionStatus === "SUCCEEDED" ? "SUCCESS" : "PARTIAL",
+    outcome: completionStatus === "PARTIAL" ? "PARTIAL" : signalsGenerated === 0 ? "NO_SIGNAL" : "SUCCESS",
     scanId: begin.scanId,
     runKey,
     strategyVersion: STRATEGY_VERSION,
@@ -550,7 +578,6 @@ export function createDefaultSignalAdvisoryScanDependencies(): SignalAdvisorySca
   return {
     marketData: new BinanceMarketDataProvider(),
     store: createSignalAdvisoryStore(),
-    loadCompletedCycleReturn,
     sendSignalEmail: (advisory, completedCycleReturn, ...peers) => sendSignalEmail(advisory, { completedCycleReturn, peers }),
     recipient,
   };

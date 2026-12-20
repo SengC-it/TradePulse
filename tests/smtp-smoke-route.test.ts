@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   SMTP_SMOKE_RECIPIENT,
@@ -37,7 +37,9 @@ function request(
   });
 }
 
+beforeEach(() => { vi.stubEnv("VERCEL_ENV", "production"); });
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (originalSecret === undefined) {
     delete process.env.TRADEPULSE_SMTP_SMOKE_SECRET;
   } else {

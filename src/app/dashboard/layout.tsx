@@ -13,6 +13,7 @@ const navigation = [
   ["信号发送", "/dashboard/signals"],
   ["信号复盘", "/dashboard/reviews"],
   ["策略表现", "/dashboard/performance"],
+  ["运行对账", "/dashboard/coverage"],
 ] as const;
 
 function AccessDenied() {

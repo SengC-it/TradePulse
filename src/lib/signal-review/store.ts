@@ -2,19 +2,22 @@ import { RESEARCH_SYMBOLS, type ResearchSymbol } from "../config/constants.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
 import { readCompleteRange } from "../supabase/read-pages.ts";
 
-import { DAILY_REVIEW_VERSION, type ReviewAdvisory, type ReviewState, type SignalReviewStore } from "./types.ts";
+import { DAILY_REVIEW_VERSION, type ReviewAdvisory, type ReviewRunCompletion, type ReviewOwner, type ReviewState, type SignalReviewStore } from "./types.ts";
 
 type SupabaseLikeClient = ReturnType<typeof createSupabaseAdminClient>;
 
 const REVIEW_STATE_SELECT =
   "signal_id,review_version,status,entry_candle_time,exit_candle_time,exit_reference,result_r,last_evaluated_candle_time,reason";
 
-function persistenceError(operation: string, error: { code?: string | null }): Error {
-  return new Error(
-    "Signal review persistence failed during " +
-      operation +
-      (error.code ? " (" + error.code + ")." : "."),
-  );
+const REVIEW_ERROR_CODES = new Set([
+  "INVALID_CLAIM_RESULT", "INVALID_SEED_COUNT", "REVIEW_OWNERSHIP_LOST", "REVIEW_BATCH_TOO_LARGE",
+  "REVIEW_WRITE_REJECTED", "REVIEW_COVERAGE_INCOMPLETE",
+]);
+
+function persistenceError(operation: string, error: { code?: string | null; message?: string }): Error {
+  const reason = error.code === "P0001" ? error.message : error.code;
+  const code = reason && REVIEW_ERROR_CODES.has(reason) ? reason : "REVIEW_PERSISTENCE_FAILED";
+  return Object.assign(new Error("Signal review persistence failed during " + operation + " (" + code + ")."), { code });
 }
 
 function requiredString(value: unknown, field: string): string {
@@ -101,7 +104,7 @@ export class SupabaseSignalReviewStore implements SignalReviewStore {
     now: string;
     leaseExpiresAt: string;
   }) {
-    const result = await this.client.rpc("tp_claim_review_run", {
+    const result = await this.client.rpc("tp_claim_review_attempt", {
       p_run_key: input.runKey,
       p_scheduled_for: input.scheduledFor,
       p_now: input.now,
@@ -116,103 +119,82 @@ export class SupabaseSignalReviewStore implements SignalReviewStore {
       (claim.action !== "RUN" &&
         claim.action !== "SKIP_COMPLETED" &&
         claim.action !== "SKIP_IN_PROGRESS") ||
-      typeof claim.runId !== "string"
+      typeof claim.runId !== "string" || (claim.action === "RUN" && (!Number.isSafeInteger(claim.attempt) || claim.attempt < 1))
     ) {
       throw persistenceError("claimDailyReviewRun", { code: "INVALID_CLAIM_RESULT" });
     }
-    return { action: claim.action, runId: claim.runId } as const;
+    return { action: claim.action, runId: claim.runId, attempt: claim.attempt } as const;
   }
 
-  async completeDailyReviewRun(input: {
-    runId: string;
-    status: "SUCCEEDED" | "PARTIAL" | "FAILED";
-    advisoriesConsidered: number;
-    reviewsCreated: number;
-    reviewsUpdated: number;
-    reviewsResolved: number;
-    errorCode?: string;
-    completedAt: string;
-  }): Promise<void> {
-    const result = await this.client
-      .from("tp_review_runs")
-      .update({
-        status: input.status,
-        completed_at: input.completedAt,
-        lease_expires_at: null,
-        advisories_considered: input.advisoriesConsidered,
-        reviews_created: input.reviewsCreated,
-        reviews_updated: input.reviewsUpdated,
-        reviews_resolved: input.reviewsResolved,
-        error_code: input.errorCode ?? null,
-      })
-      .eq("id", input.runId);
-    if (result.error) {
-      throw persistenceError("completeDailyReviewRun", result.error);
+  async completeDailyReviewRun(input: ReviewRunCompletion): Promise<void> {
+    const result = await this.client.rpc("tp_finish_review", {
+      p_run_id: input.runId, p_attempt: input.attempt,
+      p_summary: {
+        status: input.status, completed_at: input.completedAt, coverage_through: input.coverageThrough,
+        advisories_considered: input.advisoriesConsidered, reviews_created: input.reviewsCreated,
+        reviews_updated: input.reviewsUpdated, reviews_resolved: input.reviewsResolved, error_code: input.errorCode ?? null,
+      },
+    });
+    if (result.error || result.data !== true) {
+      throw persistenceError("completeDailyReviewRun", result.error ?? { code: "REVIEW_OWNERSHIP_LOST" });
     }
   }
 
   async loadSentAdvisories(): Promise<readonly ReviewAdvisory[]> {
-    const result = await readCompleteRange((offset, size) => this.client
-      .from("tp_signal_advisories")
-      .select(
-        "signal_id,symbol,direction,strategy_version,signal_time,signal_valid_until,sent_at,suggested_entry_reference,stop_loss,take_profit",
-        { count: "exact" },
-      )
-      .eq("delivery_status", "SENT")
-      .not("sent_at", "is", null)
-      .order("signal_id", { ascending: true })
-      .range(offset, offset + size - 1));
+    const result = await readCompleteRange(async (offset, size) => {
+      const { data, error, count } = await this.client
+        .rpc("tp_review_inputs", {}, { count: "exact" })
+        .select(
+          "signal_id,symbol,direction,strategy_version,signal_time,signal_valid_until,sent_at,suggested_entry_reference,stop_loss,take_profit",
+        )
+        .eq("delivery_status", "SENT")
+        .not("sent_at", "is", null)
+        .order("signal_id", { ascending: true })
+        .range(offset, offset + size - 1);
+      if (data !== null && !Array.isArray(data)) throw new Error("REVIEW_INPUTS_INVALID");
+      return { data, error, count };
+    });
     return Object.freeze(result.rows.map((row: Record<string, unknown>) => reviewAdvisory(row)));
   }
 
-  async ensureReviewRows(advisories: readonly ReviewAdvisory[]): Promise<number> {
-    if (advisories.length === 0) {
-      return 0;
+  async ensureReviewRows(advisories: readonly ReviewAdvisory[], owner: ReviewOwner): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < advisories.length; i += 200) {
+      const result = await this.client.rpc("tp_seed_reviews", {
+        p_run_id: owner.runId, p_attempt: owner.attempt,
+        p_ids: advisories.slice(i, i + 200).map(a => a.signalId),
+      });
+      if (result.error || !Number.isSafeInteger(result.data) || result.data < 0 || result.data > Math.min(200, advisories.length - i)) {
+        throw persistenceError("ensureReviewRows", result.error ?? { code: "INVALID_SEED_COUNT" });
+      }
+      total += result.data;
     }
-    const result = await this.client
-      .from("tp_advisory_reviews")
-      .upsert(
-        advisories.map((advisory) => ({
-          signal_id: advisory.signalId,
-          review_version: DAILY_REVIEW_VERSION,
-          status: "WAITING_ENTRY",
-        })),
-        { onConflict: "signal_id", ignoreDuplicates: true },
-      )
-      .select("signal_id");
-    if (result.error) {
-      throw persistenceError("ensureReviewRows", result.error);
-    }
-    return Array.isArray(result.data) ? result.data.length : 0;
+    return total;
   }
 
   async loadActiveReviews(): Promise<readonly ReviewState[]> {
     const result = await readCompleteRange((offset, size) => this.client
       .from("tp_advisory_reviews")
       .select(REVIEW_STATE_SELECT, { count: "exact" })
+      .eq("review_version", DAILY_REVIEW_VERSION)
       .in("status", [...REVIEW_STATUSES])
       .order("signal_id", { ascending: true })
       .range(offset, offset + size - 1));
     return Object.freeze(result.rows.map((row: Record<string, unknown>) => reviewState(row)));
   }
 
-  async saveReviewState(state: ReviewState, updatedAt: string): Promise<void> {
-    const result = await this.client
-      .from("tp_advisory_reviews")
-      .update({
-        status: state.status,
-        entry_candle_time: state.entryCandleTime,
-        exit_candle_time: state.exitCandleTime,
-        exit_reference: state.exitReference,
-        result_r: state.resultR,
-        last_evaluated_candle_time: state.lastEvaluatedCandleTime,
-        reason: state.reason,
-        updated_at: updatedAt,
-      })
-      .eq("signal_id", state.signalId)
-      .eq("review_version", state.reviewVersion);
-    if (result.error) {
-      throw persistenceError("saveReviewState", result.error);
+  async saveReviewState(state: ReviewState, updatedAt: string, owner: ReviewOwner): Promise<void> {
+    const result = await this.client.rpc("tp_save_review", {
+      p_run_id: owner.runId, p_attempt: owner.attempt, p_at: updatedAt,
+      p_state: {
+        signal_id: state.signalId, review_version: state.reviewVersion, status: state.status,
+        entry_candle_time: state.entryCandleTime, exit_candle_time: state.exitCandleTime,
+        exit_reference: state.exitReference, result_r: state.resultR, stop_gap_r: state.stopGapR ?? null,
+        last_evaluated_candle_time: state.lastEvaluatedCandleTime, reason: state.reason,
+      },
+    });
+    if (result.error || result.data !== true) {
+      throw persistenceError("saveReviewState", result.error ?? { code: "REVIEW_WRITE_REJECTED" });
     }
   }
 }

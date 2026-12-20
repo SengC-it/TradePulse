@@ -196,6 +196,11 @@ function applyResolution(
     exitCandleTime: isoAt(candle.openTime),
     exitReference: resolution === "TP" ? advisory.takeProfit : advisory.stopLoss,
     resultR: resolution === "TP" ? 2 : -1,
+    // A diagnostic only. Never substitute a hypothetical fill for the frozen outcome.
+    ...(resolution === "SL" && advisory.stopLoss !== advisory.suggestedEntryReference ? {
+      stopGapR: Math.max(0, (advisory.direction === "LONG" ? 1 : -1) * (advisory.stopLoss - candle.open))
+        / Math.abs(advisory.suggestedEntryReference - advisory.stopLoss),
+    } : {}),
     lastEvaluatedCandleTime: isoAt(candle.openTime),
     reason: resolution === "TP" ? "TAKE_PROFIT" : "STOP_LOSS",
   });

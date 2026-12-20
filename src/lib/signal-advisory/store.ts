@@ -1,11 +1,12 @@
+import { currentEvidence } from "../scanning/coverage.ts";
 import { randomUUID } from "node:crypto";
 import type { AdvisorySnapshot } from "./snapshot.ts";
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
-import { RESEARCH_SYMBOLS, STRATEGY_VERSION } from "../config/constants.ts";
-import { DAILY_REVIEW_VERSION } from "../signal-review/types.ts";
-import { readCompleteRange } from "../supabase/read-pages.ts";
+import { STRATEGY_VERSION } from "../config/constants.ts";
+
 import type {
   AdvisoryHealth,
+  AlertContext,
   ScanRunBeginResult,
   ScanRunCompletion,
   SignalAdvisory,
@@ -127,12 +128,11 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
   }
 
   async markSignalSent(input: { signalId: string; executionToken: string; sentAt: string; emailMessageId: string }): Promise<void> {
-    // Also accepts an identical SENT retry if the first database response was lost.
-    const result = await this.client.from("tp_signal_advisories").update({
-      delivery_status: "SENT", sent_at: input.sentAt, email_message_id: input.emailMessageId, failure_reason: null,
-    }).eq("signal_id", input.signalId).eq("delivery_token", input.executionToken)
-      .in("delivery_status", ["PENDING", "SENT"]).select("signal_id").maybeSingle();
-    if (result.error || !result.data) throw persistenceError("markSignalSent", result.error ?? { code: "DELIVERY_OWNERSHIP_LOST" });
+    const result = await this.client.rpc("tp_confirm_delivery", {
+      p_signal_id: input.signalId, p_token: input.executionToken,
+      p_sent_at: input.sentAt, p_message_id: input.emailMessageId,
+    });
+    if (result.error || result.data !== true) throw persistenceError("markSignalSent", result.error ?? { code: "DELIVERY_OWNERSHIP_LOST" });
   }
 
   async markSignalFailed(input: { signalId: string; executionToken: string; failedAt: string; failureReason: string }): Promise<void> {
@@ -151,37 +151,35 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
     if (result.error) throw persistenceError("markSignalUnknown", result.error);
   }
 
-  async recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[]): Promise<void> {
+  async recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[], executionToken: string): Promise<void> {
     if (rows.length === 0) {
       return;
     }
 
-    const result = await this.client
-      .from("tp_signal_evaluations")
-      .upsert(
-        rows.map((row) => ({
-          scan_run_id: row.scanRunId,
-          strategy_version: row.strategyVersion,
-          evaluated_at: row.evaluatedAt,
-          symbol: row.symbol,
-          direction: row.direction,
-          status: row.status,
-          reason_code: row.reasonCode,
-          symbol_regime: row.symbolRegime,
-          btc_regime: row.btcRegime,
-          score: row.score,
-          grade: row.grade,
-          formal_signal: row.formalSignal,
-          entry_reference: row.entryReference,
-          stop_reference: row.stopReference,
-          take_profit_reference: row.takeProfitReference,
-          score_breakdown: row.scoreBreakdown,
-        })),
-        { onConflict: "scan_run_id,symbol,direction" },
-      );
+    const result = await this.client.rpc("tp_record_evaluations", {
+      p_scan: rows[0]!.scanRunId, p_token: executionToken,
+      p_rows: rows.map((row) => ({
+        scan_run_id: row.scanRunId,
+        strategy_version: row.strategyVersion,
+        evaluated_at: row.evaluatedAt,
+        symbol: row.symbol,
+        direction: row.direction,
+        status: row.status,
+        reason_code: row.reasonCode,
+        symbol_regime: row.symbolRegime,
+        btc_regime: row.btcRegime,
+        score: row.score,
+        grade: row.grade,
+        formal_signal: row.formalSignal,
+        entry_reference: row.entryReference,
+        stop_reference: row.stopReference,
+        take_profit_reference: row.takeProfitReference,
+        score_breakdown: row.scoreBreakdown,
+      })),
+    });
 
-    if (result.error) {
-      throw persistenceError("recordStrategyEvaluations", result.error);
+    if (result.error || result.data !== rows.length) {
+      throw persistenceError("recordStrategyEvaluations", result.error ?? { code: "INCOMPLETE_EVALUATIONS" });
     }
   }
 
@@ -211,36 +209,33 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
     return new Set(result.data.map(row => row.symbol + row.direction));
   }
 
-  async openCounts() {
-    const signal = AbortSignal.timeout(2000);
-    const { rows } = await readCompleteRange((offset, size) => this.client
-      .from("tp_advisory_reviews")
-      .select("signal_id,tp_signal_advisories!inner(symbol,direction)", { count: "exact" })
-      .eq("review_version", DAILY_REVIEW_VERSION).eq("status", "OPEN")
-      .eq("tp_signal_advisories.strategy_version", STRATEGY_VERSION)
-      .eq("tp_signal_advisories.delivery_status", "SENT")
-      .order("signal_id").range(offset, offset + size - 1).abortSignal(signal)
-      .returns<{ tp_signal_advisories: { symbol: string; direction: string } }[]>());
-    const counts = new Map<string, number>();
-    for (const { tp_signal_advisories: a } of rows) {
-      const key = a.symbol + a.direction;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+  async alertContext(signalTime: string): Promise<AlertContext | undefined> {
+    const response = await this.client.rpc("tp_alert_context", {
+      p_version: STRATEGY_VERSION, p_signal_time: signalTime,
+    }).abortSignal(AbortSignal.timeout(1500));
+    const data = response.data as AlertContext | null;
+    if (response.error || !data || !Number.isFinite(Date.parse(data.through)) ||
+        Date.parse(data.through) > Date.now() || !data.counts || typeof data.counts !== "object" ||
+        Array.isArray(data.counts) || Object.values(data.counts).some(row =>
+          !Number.isSafeInteger(row.active) || row.active < 0 || !Number.isSafeInteger(row.recent) || row.recent < 0)) return;
+    return data;
+  }
+
+  async checkCoverage(scheduledFor: string) {
+    const response = await this.client.rpc("tp_scan_coverage", {
+      p_last: scheduledFor, p_hours: 1, p_version: STRATEGY_VERSION,
+    });
+    if (response.error || response.data?.length !== 1 || response.data[0].scan_status !== "RUNNING") {
+      throw persistenceError("checkCoverage", response.error ?? { code: "COVERAGE_UNAVAILABLE" });
     }
-    return counts;
+    return response.data[0].issue as string | null;
   }
 
   async getHealth(): Promise<AdvisoryHealth> {
-    const hour = 3600000;
-    // Allow the :05 scan and :10 retry to finish before requiring this hour.
-    const latest = Math.floor((Date.now() - 15 * 60000) / hour) * hour;
-    const keys = Array.from({ length: 24 }, (_, i) => "hourly-1h:" + new Date(latest - i * hour).toISOString());
-    const [review, unknown, hours, scan, sent, error] = await Promise.all([
-      this.client.from("tp_review_runs").select("completed_at").eq("status", "SUCCEEDED")
+    const [evidence, review, scan, sent, error] = await Promise.all([
+      currentEvidence(this.client),
+      this.client.from("tp_review_runs").select("completed_at,coverage_through,run_key").eq("status", "SUCCEEDED")
         .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
-      this.client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true })
-        .eq("delivery_status", "UNKNOWN").gte("last_attempt_at", new Date(Date.now() - 24 * hour).toISOString()),
-      this.client.from("tp_scan_runs").select("run_key,tp_signal_evaluations(symbol,direction)")
-        .in("run_key", keys).eq("status", "SUCCEEDED"),
       this.client
         .from("tp_scan_runs")
         .select("completed_at")
@@ -263,23 +258,16 @@ export class SupabaseSignalAdvisoryStore implements SignalAdvisoryStore {
         .limit(1)
         .maybeSingle(),
     ]);
-
-    const failure = scan.error ?? sent.error ?? error.error ?? review.error ?? unknown.error ?? hours.error;
+    const failure = scan.error ?? sent.error ?? error.error ?? review.error;
     if (failure) throw persistenceError("getHealth", failure);
-    const complete = new Set((hours.data ?? []).filter(row => {
-      const evaluations = row.tp_signal_evaluations;
-      return evaluations.length === 10 && RESEARCH_SYMBOLS.every(symbol =>
-        ["LONG", "SHORT"].every(direction => evaluations.some(e => e.symbol === symbol && e.direction === direction)));
-    }).map(row => row.run_key));
-
     return {
+      ...evidence,
       lastSuccessfulScan: scan.data?.completed_at ?? null,
       lastEmailSent: sent.data?.sent_at ?? null,
       lastError: error.data?.error_code ?? null,
       lastErrorAt: error.data?.event_time ?? null,
       lastReview: review.data?.completed_at ?? null,
-      incompleteHours: keys.filter(key => !complete.has(key)).length,
-      recentUnknown: unknown.count ?? undefined,
+      lastReviewThrough: review.data?.coverage_through ?? null,
       strategyVersion: STRATEGY_VERSION,
     };
   }

@@ -1,15 +1,16 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import { SupabaseSignalAdvisoryStore } from "@/lib/signal-advisory/store";
+import { SupabaseSignalReviewStore } from "@/lib/signal-review/store";
+import { DAILY_REVIEW_VERSION, type ReviewAdvisory } from "@/lib/signal-review/types";
 import { createHealthPayload } from "@/lib/health";
-import { RESEARCH_SYMBOLS } from "@/lib/config/constants";
 
 function setup(body: unknown = [], status = 200) {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
   const client = createClient("https://sq-test.invalid", "test-key-not-a-credential", {
     auth: { persistSession: false, autoRefreshToken: false }, global: { fetch },
   });
-  return { store: new SupabaseSignalAdvisoryStore(client), fetch };
+  return { store: new SupabaseSignalAdvisoryStore(client), review: new SupabaseSignalReviewStore(client), fetch };
 }
 
 describe("fenced advisory persistence HTTP contract", () => {
@@ -19,13 +20,17 @@ describe("fenced advisory persistence HTTP contract", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
       const slots = Array.from({ length: 24 }, (_, i) => ({
-        run_key: "hourly-1h:" + new Date(now - 31 * 60000 - i * 3600000).toISOString(),
-        tp_signal_evaluations: RESEARCH_SYMBOLS.flatMap(symbol => ["LONG", "SHORT"].map(direction => ({ symbol, direction }))),
+        slot: new Date(now - 31 * 60000 - i * 3600000).toISOString(),
+        scan_status: "SUCCEEDED", evaluations: 10, issue: null as string | null,
       }));
       fetch.mockImplementation(async (url, init) => {
         if (init?.method === "HEAD") return new Response(null, { headers: { "content-range": "*/0" } });
-        return Response.json(String(url).includes("run_key=") ? slots : [{
-          completed_at: "2026-12-12T16:16:00Z", event_time: "2026-08-26T00:00:00Z", error_code: "SMTP_DELIVERY_FAILED",
+        if (String(url).includes("/rpc/tp_review_coverage")) return Response.json([{
+          planned: "2026-12-12T16:15Z", review_status: "SUCCEEDED", issue: null,
+          coverage_through: "2026-12-12T16:14:59.999Z", completed: "2026-12-12T16:16Z",
+        }]);
+        return Response.json(String(url).includes("/rpc/tp_scan_coverage") ? slots : [{
+          completed_at: "2026-12-12T16:16:00Z", coverage_through: "2026-12-12T16:14:59.999Z", event_time: "2026-08-26T00:00:00Z", error_code: "SMTP_DELIVERY_FAILED",
         }]);
       });
       const advisory = await store.getHealth();
@@ -35,20 +40,20 @@ describe("fenced advisory persistence HTTP contract", () => {
       expect(status({ recentUnknown: 1 })).toBe("degraded");
       expect(status({ lastReview: "2026-12-11T16:15:00Z" })).toBe("degraded");
       slots.pop();
-      slots[0]!.tp_signal_evaluations.pop();
+      slots[0]!.issue = "INVALID_EVALUATIONS";
+      expect(status({ stalePending: 1 })).toBe("degraded");
+      expect(status({ lastReviewThrough: null })).toBe("degraded");
       expect((await store.getHealth()).incompleteHours).toBe(2);
     } finally { clock.mockRestore(); }
   });
 
-  it("counts only open reviews by symbol and direction", async () => {
-    const { store, fetch } = setup();
-    fetch.mockImplementation(async url => {
-      expect(new URL(String(url)).searchParams.get("status")).toBe("eq.OPEN");
-      return Response.json(["LONG", "SHORT", "LONG"].map(direction => ({
-        tp_signal_advisories: { symbol: "BTCUSDT", direction },
-      })), { headers: { "content-range": "0-2/3" } });
-    });
-    expect(await store.openCounts()).toEqual(new Map([["BTCUSDTLONG", 2], ["BTCUSDTSHORT", 1]]));
+  it("keeps active and since-review counts distinct and never invents a watermark", async () => {
+    const context = { through: "2025-10-18T16:14:59Z", counts: { BTCUSDTLONG: { active: 2, recent: 1 } } };
+    const { store, fetch } = setup(context);
+    expect(await store.alertContext("2025-10-18T23:00Z")).toEqual(context);
+    expect(String(fetch.mock.calls[0]![0])).toContain("/rpc/tp_alert_context");
+    fetch.mockImplementation(async () => Response.json({ through: null, counts: {} }));
+    expect(await store.alertContext("2025-10-18T23:00Z")).toBeUndefined();
   });
 
   it("rejects empty completion and delivery writes, using execution and status predicates", async () => {
@@ -60,8 +65,10 @@ describe("fenced advisory persistence HTTP contract", () => {
     expect(url.searchParams.get("lease_expires_at")).toBe("gt.2026-10-18T00:06Z");
     await expect(store.markSignalSent({ signalId: "signal", executionToken: "owner", sentAt: "2026-10-18T00:06Z", emailMessageId: "<id>" })).rejects.toThrow("DELIVERY_OWNERSHIP_LOST");
     const sent = new URL(String(fetch.mock.calls[1]![0]));
-    expect(sent.searchParams.get("delivery_token")).toBe("eq.owner");
-    expect(sent.searchParams.get("delivery_status")).toBe("in.(PENDING,SENT)");
+    expect(sent.pathname).toContain("/rpc/tp_confirm_delivery");
+    expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body))).toEqual({
+      p_signal_id: "signal", p_token: "owner", p_sent_at: "2026-10-18T00:06Z", p_message_id: "<id>",
+    });
     await expect(store.markSignalFailed({ signalId: "signal", executionToken: "owner", failedAt: "2026-10-18T00:06Z", failureReason: "SMTP_AUTH_FAILED" })).rejects.toThrow("DELIVERY_OWNERSHIP_LOST");
     expect(new URL(String(fetch.mock.calls[2]![0])).searchParams.get("delivery_status")).toBe("eq.PENDING");
   });
@@ -105,5 +112,56 @@ describe("fenced advisory persistence HTTP contract", () => {
     const options = fetch.mock.calls[0]![1]!;
     expect(new Headers(options.headers).get("Prefer")).toContain("resolution=ignore-duplicates");
     expect(options.method).toBe("POST");
+  });
+});
+
+describe("daily review persistence HTTP contract", () => {
+  const owner = { runId: "run", attempt: 2 };
+  const row: ReviewAdvisory = {
+    signalId: "signal", symbol: "BTCUSDT", direction: "LONG", strategyVersion: "baseline-001",
+    signalTime: "2026-10-17T23:59:59.999Z", signalValidUntil: "2026-10-18T00:59:59.999Z",
+    sentAt: "2026-10-18T00:05Z", suggestedEntryReference: 100, stopLoss: 98, takeProfit: 104,
+  };
+  it("seeds only the selected IDs in bounded owner-fenced batches", async () => {
+    const { review, fetch } = setup();
+    const rows = Array.from({ length: 401 }, (_, i) => ({ ...row, signalId: "s" + i }));
+    const batches: string[][] = [];
+    fetch.mockImplementation(async (url, options) => {
+      expect(String(url)).toContain("/rpc/tp_seed_reviews");
+      const args = JSON.parse(String(options?.body));
+      expect(args).toMatchObject({ p_run_id: "run", p_attempt: 2 });
+      batches.push(args.p_ids);
+      return Response.json(args.p_ids.length);
+    });
+    expect(await review.ensureReviewRows(rows, owner)).toBe(401);
+    expect(batches.map(b => b.length)).toEqual([200, 200, 1]);
+    expect(batches.flat()).toEqual(rows.map(r => r.signalId));
+    expect(await review.ensureReviewRows([], owner)).toBe(0);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await expect(setup(2).review.ensureReviewRows([row], owner)).rejects.toMatchObject({ code: "INVALID_SEED_COUNT" });
+  });
+
+  it("treats stale review writes and unconfirmed completions as failures", async () => {
+    const { review } = setup(false);
+    await expect(review.saveReviewState({
+      signalId: "signal", reviewVersion: DAILY_REVIEW_VERSION, status: "WAITING_ENTRY",
+      entryCandleTime: null, exitCandleTime: null, exitReference: null, resultR: null,
+      lastEvaluatedCandleTime: row.sentAt, reason: null,
+    }, "2026-10-18T01:00Z", owner)).rejects.toMatchObject({ code: "REVIEW_WRITE_REJECTED" });
+    await expect(review.completeDailyReviewRun({
+      ...owner, status: "FAILED", completedAt: "2026-10-18T01:00Z",
+      advisoriesConsidered: 1, reviewsCreated: 0, reviewsUpdated: 0, reviewsResolved: 0,
+    })).rejects.toMatchObject({ code: "REVIEW_OWNERSHIP_LOST" });
+  });
+
+  it.each([
+    ["REVIEW_COVERAGE_INCOMPLETE", "REVIEW_COVERAGE_INCOMPLETE"],
+    ["REVIEW_OWNERSHIP_LOST", "REVIEW_OWNERSHIP_LOST"],
+    ["private row details", "REVIEW_PERSISTENCE_FAILED"],
+  ])("only surfaces safe database reasons (%s)", async (message, code) => {
+    const { review } = setup({ code: "P0001", message }, 400);
+    const error = await review.ensureReviewRows([row], owner).catch(e => e);
+    expect(error).toMatchObject({ code });
+    expect(error.message).not.toContain("private row");
   });
 });

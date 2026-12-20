@@ -3,6 +3,9 @@ import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "../conf
 import { createSupabaseAdminClient } from "../supabase/admin.ts";
 import { readCompleteRange } from "../supabase/read-pages.ts";
 import { hasDashboardAccess } from "./access.ts";
+import { currentEvidence, rollingEvidence } from "../scanning/coverage.ts";
+import { reviewReport } from "./report.ts";
+import { DAILY_REVIEW_VERSION } from "../signal-review/types.ts";
 import { digestKey } from "../signal-advisory/digest.ts";
 import { calculateReviewMetrics, costScenarios, countPendingReviews } from "./metrics.ts";
 import type {
@@ -26,8 +29,13 @@ function pageNumber(value = 1): number {
 }
 
 function finiteNumber(value: unknown): number | null {
-  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
   return Number.isFinite(number) ? number : null;
+}
+
+function price(value: unknown): number | null {
+  const result = finiteNumber(value);
+  return result !== null && result > 0 ? result : null;
 }
 
 function stringValue(value: unknown): string | null {
@@ -45,7 +53,7 @@ function toEvaluation(row: Record<string, unknown>): DashboardEvaluation {
     id: String(row.id ?? ""),
     evaluatedAt: String(row.evaluated_at ?? ""),
     symbol: String(row.symbol ?? ""),
-    direction: row.direction === "SHORT" ? "SHORT" : "LONG",
+    direction: row.direction === "SHORT" || row.direction === "LONG" ? row.direction : "UNKNOWN",
     status: (row.status ?? "INVALID") as DashboardEvaluation["status"],
     reasonCode: stringValue(row.reason_code),
     symbolRegime: stringValue(row.symbol_regime),
@@ -53,9 +61,9 @@ function toEvaluation(row: Record<string, unknown>): DashboardEvaluation {
     score: finiteNumber(row.score),
     grade: row.grade === "A" || row.grade === "B" || row.grade === "C" ? row.grade : null,
     formalSignal: row.formal_signal === true,
-    entryReference: finiteNumber(row.entry_reference),
-    stopReference: finiteNumber(row.stop_reference),
-    takeProfitReference: finiteNumber(row.take_profit_reference),
+    entryReference: price(row.entry_reference),
+    stopReference: price(row.stop_reference),
+    takeProfitReference: price(row.take_profit_reference),
     scoreBreakdown: asObject(row.score_breakdown),
   };
 }
@@ -64,18 +72,19 @@ function toAdvisory(row: Record<string, unknown>): DashboardAdvisory {
   return {
     signalId: String(row.signal_id ?? ""),
     symbol: String(row.symbol ?? ""),
-    direction: row.direction === "SHORT" ? "SHORT" : "LONG",
-    strategyVersion: String(row.strategy_version ?? STRATEGY_VERSION),
+    direction: row.direction === "SHORT" || row.direction === "LONG" ? row.direction : "UNKNOWN",
+    strategyVersion: String(row.strategy_version ?? "未知"),
     signalTime: String(row.signal_time ?? ""),
     signalValidUntil: String(row.signal_valid_until ?? ""),
-    score: finiteNumber(row.score) ?? 0,
-    grade: row.grade === "A" || row.grade === "B" || row.grade === "C" ? row.grade : "C",
-    currentReferencePrice: finiteNumber(row.current_reference_price) ?? 0,
-    suggestedEntryReference: finiteNumber(row.suggested_entry_reference) ?? 0,
-    stopLoss: finiteNumber(row.stop_loss) ?? 0,
-    takeProfit: finiteNumber(row.take_profit) ?? 0,
-    riskReward: finiteNumber(row.risk_reward) ?? 0,
-    deliveryStatus: row.delivery_status === "SENT" || row.delivery_status === "FAILED" || row.delivery_status === "UNKNOWN" ? row.delivery_status : "PENDING",
+    score: finiteNumber(row.score),
+    hasSnapshot: Boolean(stringValue(row.strategy_snapshot_id)),
+    grade: row.grade === "A" || row.grade === "B" || row.grade === "C" ? row.grade : null,
+    currentReferencePrice: price(row.current_reference_price),
+    suggestedEntryReference: price(row.suggested_entry_reference),
+    stopLoss: price(row.stop_loss),
+    takeProfit: price(row.take_profit),
+    riskReward: price(row.risk_reward),
+    deliveryStatus: row.delivery_status === "SENT" || row.delivery_status === "FAILED" || row.delivery_status === "UNKNOWN" ? row.delivery_status : row.delivery_status === "PENDING" ? "PENDING" : "UNKNOWN",
     sentAt: stringValue(row.sent_at),
     dataFreshness: asObject(row.data_freshness),
   };
@@ -83,7 +92,7 @@ function toAdvisory(row: Record<string, unknown>): DashboardAdvisory {
 
 function localDayBounds(now = new Date()): Readonly<{ start: string; end: string }> {
   const localDate = new Intl.DateTimeFormat("en-CA", {
-    timeZone: process.env.APP_TIMEZONE ?? "Asia/Shanghai",
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -160,8 +169,8 @@ export async function getDetectionPage(filters: DashboardFilters = {}): Promise<
   });
 }
 
-const advisorySelect = "signal_id,symbol,direction,strategy_version,signal_time,signal_valid_until,score,grade,current_reference_price,suggested_entry_reference,stop_loss,take_profit,risk_reward,delivery_status,sent_at,data_freshness";
-const reviewSelect = "signal_id,status,entry_candle_time,exit_candle_time,exit_reference,result_r,last_evaluated_candle_time,reason";
+const advisorySelect = "signal_id,strategy_snapshot_id,symbol,direction,strategy_version,signal_time,signal_valid_until,score,grade,current_reference_price,suggested_entry_reference,stop_loss,take_profit,risk_reward,delivery_status,sent_at,data_freshness";
+const reviewSelect = "signal_id,review_version,stop_gap_r,status,entry_candle_time,exit_candle_time,exit_reference,result_r,last_evaluated_candle_time,reason";
 
 export async function getSignalAdvisories(requestedPage = 1): Promise<DashboardPage<DashboardAdvisory>> {
   const page = pageNumber(requestedPage);
@@ -174,6 +183,30 @@ export async function getSignalAdvisories(requestedPage = 1): Promise<DashboardP
       .range(offset, offset + size - 1), (page - 1) * PAGE_SIZE, PAGE_SIZE);
     return { rows: result.rows.map((row) => toAdvisory(row as Record<string, unknown>)), page, pageSize: PAGE_SIZE, total: result.total, pageCount: Math.ceil(result.total / PAGE_SIZE) };
   });
+}
+
+function toReview(advisory: DashboardAdvisory, review?: Record<string, unknown>): DashboardReview {
+  const status = review?.status;
+  const reviewStatus: DashboardReviewStatus =
+    status === "WAITING_ENTRY" ||
+    status === "OPEN" ||
+    status === "TP" ||
+    status === "SL" ||
+    status === "NO_ENTRY" ||
+    status === "AMBIGUOUS"
+      ? status
+      : "NO_REVIEW";
+  return {
+    ...advisory,
+    reviewStatus,
+    stopGapR: finiteNumber(review?.stop_gap_r),
+    resultR: reviewStatus === "TP" || reviewStatus === "SL" ? finiteNumber(review?.result_r) : null,
+    entryCandleTime: stringValue(review?.entry_candle_time),
+    exitCandleTime: stringValue(review?.exit_candle_time),
+    exitReference: price(review?.exit_reference),
+    lastEvaluatedCandleTime: stringValue(review?.last_evaluated_candle_time),
+    reviewReason: stringValue(review?.reason),
+  };
 }
 
 export async function getReviews(requestedPage = 1): Promise<DashboardPage<DashboardReview>> {
@@ -190,6 +223,7 @@ export async function getReviews(requestedPage = 1): Promise<DashboardPage<Dashb
     const reviews = ids.length === 0 ? { rows: [] } : await readCompleteRange((offset, size) => client
         .from("tp_advisory_reviews")
         .select(reviewSelect, { count: "exact" })
+        .eq("review_version", DAILY_REVIEW_VERSION)
         .in("signal_id", ids)
         .order("signal_id", { ascending: true })
         .range(offset, offset + size - 1));
@@ -202,26 +236,7 @@ export async function getReviews(requestedPage = 1): Promise<DashboardPage<Dashb
       .filter((advisory) => advisory.deliveryStatus === "SENT")
       .map((advisory) => {
         const review = reviewBySignalId.get(advisory.signalId);
-        const status = review?.status;
-        const reviewStatus: DashboardReviewStatus =
-          status === "WAITING_ENTRY" ||
-          status === "OPEN" ||
-          status === "TP" ||
-          status === "SL" ||
-          status === "NO_ENTRY" ||
-          status === "AMBIGUOUS"
-            ? status
-            : "NO_REVIEW";
-        return {
-          ...advisory,
-          reviewStatus,
-          resultR: reviewStatus === "TP" || reviewStatus === "SL" ? finiteNumber(review?.result_r) : null,
-          entryCandleTime: stringValue(review?.entry_candle_time),
-          exitCandleTime: stringValue(review?.exit_candle_time),
-          exitReference: finiteNumber(review?.exit_reference),
-          lastEvaluatedCandleTime: stringValue(review?.last_evaluated_candle_time),
-          reviewReason: stringValue(review?.reason),
-        };
+        return toReview(advisory, review);
       });
     return { rows, page, pageSize: PAGE_SIZE, total: advisories.total, pageCount: Math.ceil(advisories.total / PAGE_SIZE) };
   });
@@ -242,8 +257,14 @@ export async function getOverview(): Promise<DashboardOverview> {
     actualEmails: 0,
     pendingReviews: 0,
     totalSentAdvisories: 0,
+    report: reviewReport([], null),
+    lastReviewThrough: null,
+    recentUnknown: 0,
     unknownDeliveries: 0,
     missingScanHours: 0,
+    incompleteHours: 0,
+    stalePending: 0,
+    currentReviewIssue: null,
     reviewStateCounts: { NO_REVIEW: 0, WAITING_ENTRY: 0, OPEN: 0, TP: 0, SL: 0, NO_ENTRY: 0, AMBIGUOUS: 0 },
     reviewMetrics: calculateReviewMetrics([]),
     costs: costScenarios([]),
@@ -255,36 +276,33 @@ export async function getOverview(): Promise<DashboardOverview> {
 
   return withDashboardClient(async (client) => {
     const day = localDayBounds();
-    const hourEnd = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    const hourStart = hourEnd - 24 * 3_600_000;
-    const [lastReview, scans, evaluations, formalSignals, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, scanHours] = await Promise.all([
-      client.from("tp_review_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+    const [lastReview, scans, evaluations, formalSignals, sentAdvisoriesForPending, reviewRows, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries, evidence] = await Promise.all([
+      client.from("tp_review_runs").select("completed_at,coverage_through").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("id", { count: "exact", head: true }).gte("scheduled_for", day.start).lt("scheduled_for", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).gte("evaluated_at", day.start).lt("evaluated_at", day.end),
       client.from("tp_signal_evaluations").select("id", { count: "exact", head: true }).eq("status", "FORMAL_SIGNAL").gte("evaluated_at", day.start).lt("evaluated_at", day.end),
-      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id,direction,suggested_entry_reference,stop_loss,signal_time,strategy_version,email_message_id,sent_at", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
-      readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select("signal_id,status,result_r,exit_candle_time,exit_reference", { count: "exact" }).order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_signal_advisories").select("signal_id,direction,suggested_entry_reference,stop_loss,signal_time,strategy_version,email_message_id,sent_at,delivery_status,strategy_snapshot_id", { count: "exact" }).eq("delivery_status", "SENT").order("signal_id").range(offset, offset + size - 1)),
+      readCompleteRange((offset, size) => client.from("tp_advisory_reviews").select(reviewSelect, { count: "exact" }).eq("review_version", DAILY_REVIEW_VERSION).order("signal_id").range(offset, offset + size - 1)),
       client.from("tp_scan_runs").select("status,completed_at,started_at,lease_expires_at").order("started_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_scan_runs").select("completed_at").eq("status", "SUCCEEDED").order("completed_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_system_events").select("event_time,level,status,error_code").order("event_time", { ascending: false }).limit(1).maybeSingle(),
       client.from("tp_backtest_runs").select("id", { count: "exact", head: true }),
       client.from("tp_backtest_signals").select("id", { count: "exact", head: true }),
       client.from("tp_signal_advisories").select("signal_id", { count: "exact", head: true }).eq("delivery_status", "UNKNOWN"),
-      readCompleteRange((offset, size) => client.from("tp_scan_runs").select("id,run_key", { count: "exact" }).gte("scheduled_for", new Date(hourStart).toISOString()).lt("scheduled_for", new Date(hourEnd).toISOString()).order("id").range(offset, offset + size - 1)),
+      currentEvidence(client),
     ]);
 
     const queryError = [scans, evaluations, formalSignals, latestRun, latestSuccess, latestEvent, backtestRuns, backtestSignals, unknownDeliveries].find((result) => result.error);
     if (queryError?.error) throw queryError.error;
     if (unknownDeliveries.count === null) throw new Error("DASHBOARD_COUNT_UNAVAILABLE");
-    const observedHours = new Set(scanHours.rows.map(row => String(row.run_key)));
-    const missingScanHours = Array.from({ length: 24 }, (_, i) => `hourly-1h:${new Date(hourStart + i * 3_600_000).toISOString()}`)
-      .filter(key => !observedHours.has(key)).length;
+    const needsAttention = evidence.recentUnknown > 0 || evidence.incompleteHours > 0 || evidence.stalePending > 0
+      || (evidence.currentReviewIssue !== null && evidence.currentReviewIssue !== "LATE") || Boolean(lastReview.error);
 
     const status = latestRun.data?.status as string | undefined;
     const latestScanTime = stringValue(latestRun.data?.completed_at) ?? stringValue(latestRun.data?.started_at);
     const age = Date.now() - Date.parse(latestScanTime ?? "");
     const lease = Date.parse(stringValue(latestRun.data?.lease_expires_at) ?? "");
-    const stale = !Number.isFinite(age) || age > SCAN_STALE_MS || (status === "RUNNING" && (!Number.isFinite(lease) || lease <= Date.now()));
+    const stale = !Number.isFinite(age) || age < 0 || age > SCAN_STALE_MS || (status === "RUNNING" && (!Number.isFinite(lease) || lease <= Date.now()));
     const dataStatus: DashboardOverview["dataStatus"] = !latestRun.data ? "暂无数据" : stale ? "已过期" : status === "SUCCEEDED" ? "正常" : status === "RUNNING" ? "运行中" : status === "PARTIAL" ? "部分完成" : "失败";
     const systemStatus: DashboardOverview["systemStatus"] = !latestRun.data ? "暂无数据" : stale || status === "FAILED" || status === "PARTIAL" ? "需关注" : status === "RUNNING" ? "扫描中" : status === "SUCCEEDED" ? "正常" : "需关注";
     const reviewsById = new Map(reviewRows.rows.map((row) => [String(row.signal_id), row]));
@@ -298,17 +316,16 @@ export async function getOverview(): Promise<DashboardOverview> {
       if (sent >= Date.parse(day.start) && sent < Date.parse(day.end)) today.add(message);
       batches.add(digestKey(a.strategy_version, a.signal_time, a.direction));
     }
-    const sentReviews = sentAdvisoriesForPending.rows.map((row) => reviewsById.get(String(row.signal_id)));
-    const reviewStateCounts = { ...fallback.reviewStateCounts };
-    for (const row of sentReviews) {
-      const key = row?.status as DashboardReviewStatus | undefined;
-      if (key && Object.hasOwn(reviewStateCounts, key)) reviewStateCounts[key] += 1;
-      else reviewStateCounts.NO_REVIEW += 1;
-    }
+    const lastReviewThrough = lastReview.error ? null : stringValue(lastReview.data?.coverage_through);
+    const report = reviewReport(sentAdvisoriesForPending.rows.map(row =>
+      toReview(toAdvisory(row), reviewsById.get(String(row.signal_id)))), lastReviewThrough);
 
     return {
       ...fallback,
-      systemStatus: unknownDeliveries.count > 0 ? "需关注" : systemStatus,
+      report,
+      lastReviewThrough,
+      ...evidence,
+      systemStatus: needsAttention ? "需关注" : systemStatus,
       latestScanTime,
       latestSuccessfulScanTime: stringValue(latestSuccess.data?.completed_at),
       dataStatus,
@@ -324,20 +341,11 @@ export async function getOverview(): Promise<DashboardOverview> {
       ),
       totalSentAdvisories: sentAdvisoriesForPending.total,
       unknownDeliveries: unknownDeliveries.count,
-      missingScanHours,
-      reviewStateCounts,
+      missingScanHours: evidence.missingHours,
+      reviewStateCounts: report.counts,
       lastReviewTime: lastReview.error ? null : stringValue(lastReview.data?.completed_at),
-      costs: costScenarios(sentReviews.flatMap((row, i) => {
-        if (row?.status !== "TP" && row?.status !== "SL") return [];
-        const advisory = sentAdvisoriesForPending.rows[i]!;
-        return [{ direction: String(advisory.direction), entry: finiteNumber(advisory.suggested_entry_reference),
-          stop: finiteNumber(advisory.stop_loss), exit: finiteNumber(row.exit_reference),
-          resultR: finiteNumber(row.result_r), exitCandleTime: stringValue(row.exit_candle_time) }];
-      })),
-      reviewMetrics: calculateReviewMetrics(sentReviews.filter((row): row is NonNullable<typeof row> => row?.status === "TP" || row?.status === "SL").map((row) => ({
-        resultR: finiteNumber(row.result_r),
-        exitCandleTime: stringValue(row.exit_candle_time),
-      }))),
+      costs: report.costs,
+      reviewMetrics: report.metrics,
       latestEvent: latestEvent.data
         ? {
             eventTime: String(latestEvent.data.event_time ?? ""),
@@ -350,6 +358,10 @@ export async function getOverview(): Promise<DashboardOverview> {
       backtestSignalCount: backtestSignals.count ?? 0,
     };
   });
+}
+
+export async function getCoverage() {
+  return withDashboardClient(client => rollingEvidence(client));
 }
 
 export async function getBacktestSummary(): Promise<DashboardBacktestSummary> {

@@ -10,7 +10,7 @@ export type DashboardEvaluation = Readonly<{
   id: string;
   evaluatedAt: string;
   symbol: string;
-  direction: AdvisoryDirection;
+  direction: AdvisoryDirection | "UNKNOWN";
   status: DashboardEvaluationStatus;
   reasonCode: string | null;
   symbolRegime: string | null;
@@ -27,17 +27,18 @@ export type DashboardEvaluation = Readonly<{
 export type DashboardAdvisory = Readonly<{
   signalId: string;
   symbol: string;
-  direction: AdvisoryDirection;
+  direction: AdvisoryDirection | "UNKNOWN";
   strategyVersion: string;
   signalTime: string;
   signalValidUntil: string;
-  score: number;
-  grade: "A" | "B" | "C";
-  currentReferencePrice: number;
-  suggestedEntryReference: number;
-  stopLoss: number;
-  takeProfit: number;
-  riskReward: number;
+  score: number | null;
+  grade: "A" | "B" | "C" | null;
+  hasSnapshot: boolean;
+  currentReferencePrice: number | null;
+  suggestedEntryReference: number | null;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  riskReward: number | null;
   deliveryStatus: DeliveryStatus;
   sentAt: string | null;
   dataFreshness: Record<string, unknown> | null;
@@ -55,6 +56,7 @@ export type DashboardReviewStatus =
 export type DashboardReview = DashboardAdvisory &
   Readonly<{
     reviewStatus: DashboardReviewStatus;
+    stopGapR: number | null;
     resultR: number | null;
     entryCandleTime: string | null;
     exitCandleTime: string | null;
@@ -116,8 +118,14 @@ export type DashboardOverview = Readonly<{
   shadowEmails: number;
   pendingReviews: number;
   totalSentAdvisories: number;
+  report: ReturnType<typeof import("./report").reviewReport>;
+  recentUnknown: number;
+  lastReviewThrough: string | null;
   unknownDeliveries: number;
   missingScanHours: number;
+  incompleteHours: number;
+  stalePending: number;
+  currentReviewIssue: string | null;
   reviewStateCounts: Readonly<Record<DashboardReviewStatus, number>>;
   reviewMetrics: ReviewMetrics;
   costs: ReturnType<typeof import("./metrics").costScenarios>;

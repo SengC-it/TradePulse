@@ -35,6 +35,8 @@ for (const file of migrations) {
 }
 sql(readFileSync("tests/sql/signal-quality-delivery.sql", "utf8"));
 sql(readFileSync("tests/sql/advisory-feedback.sql", "utf8"));
+sql(readFileSync("tests/sql/review-coverage.sql", "utf8"));
+sql(readFileSync("tests/sql/window-coverage.sql", "utf8"));
 console.log("PASS SQL evidence, permissions, recovery and ownership assertions");
 
 function concurrentSql(statement) {
@@ -48,6 +50,13 @@ function concurrentSql(statement) {
     child.stdin.end(statement);
   });
 }
+const reviewClaims = await Promise.all([1, 2, 3, 4].map(() => concurrentSql(`
+  begin; set local role service_role;
+  select public.tp_claim_review_attempt('concurrent-review',now(),now(),now()+interval '10 minutes')->>'action';
+  select pg_sleep(0.2); commit;`)));
+assert.equal(reviewClaims.filter(s => s.includes("\nRUN\n")).length, 1);
+assert.equal(reviewClaims.filter(s => s.includes("SKIP_IN_PROGRESS")).length, 3);
+console.log("PASS 4 concurrent review claims: one owner, three skips");
 const claims = await Promise.all([1, 2, 3, 4].map(n => concurrentSql(`
   begin; set local role service_role;
   select public.tp_begin_advisory_scan('concurrency-scan','2026-10-18Z','2026-10-18Z','00000000-0000-4000-8000-00000000000${n}')->>'action';

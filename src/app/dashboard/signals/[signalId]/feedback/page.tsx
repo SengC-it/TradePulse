@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getDashboardAccess } from "@/lib/dashboard/access";
-import { formatDateTime } from "@/lib/dashboard/presenters";
+import { directionLabel, formatDateTime, hasFeedbackConflict } from "@/lib/dashboard/presenters";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 const labels = { SEEN: "看到提醒", ADOPTED: "采用", SKIPPED: "跳过" } as const;
@@ -34,8 +34,9 @@ export default async function FeedbackPage({ params }: { params: Promise<{signal
     revalidatePath("/dashboard/signals/" + signalId + "/feedback");
   }
   return <section className="panel-card">
-    <h1>{alert.symbol} · {alert.direction === "LONG" ? "看涨" : "看跌"}提醒反馈</h1>
-    <p>发送于 {formatDateTime(alert.sent_at)}。自愿记录你的判断，时间取自提交时刻。</p>
+    <h1>{alert.symbol} · {directionLabel(alert.direction)}提醒反馈</h1>
+    <p>发送于 {formatDateTime(alert.sent_at)}（北京时间）。自愿反馈按提交时间记录，不能证明实际交易或收益。</p>
+    {hasFeedbackConflict(data ?? []) && <p role="alert">反馈冲突，采用和跳过均有记录。保留两项，不推断最终决定。</p>}
     <ul>{data?.map(row => <li key={row.event}>{labels[row.event as keyof typeof labels]} · {formatDateTime(row.recorded_at)} {reasons[row.reason as keyof typeof reasons]}</li>)}</ul>
     <form action={record}><label>原因（可选） <select name="reason"><option value="">请选择</option>{Object.entries(reasons).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       {Object.entries(labels).map(([k,v]) => <button key={k} name="event" value={k} disabled={data?.some(row => row.event === k)}>{v}</button>)}</form>

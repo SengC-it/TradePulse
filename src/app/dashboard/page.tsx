@@ -1,6 +1,8 @@
+import Link from "next/link";
+import { ReviewReport } from "./review-report";
 import { getOverview } from "@/lib/dashboard/queries";
 import { formatDateTime } from "@/lib/dashboard/presenters";
-import { EmptyState, MetricCard, PageHeader, ReviewMetricGrid, ReviewStateSummary, StatusBadge } from "./dashboard-ui";
+import { EmptyState, MetricCard, PageHeader, StatusBadge } from "./dashboard-ui";
 
 export default async function DashboardPage() {
   const overview = await getOverview();
@@ -29,16 +31,19 @@ export default async function DashboardPage() {
           <MetricCard label="同批合并模拟" value={`${overview.shadowEmails} 封`} detail={overview.totalSentAdvisories
             ? `相对逐条发送可少 ${((1 - overview.shadowEmails / overview.totalSentAdvisories) * 100).toFixed(1)}%，不含重试拆分`
             : "暂无已发送样本"} />
-          <MetricCard label="投递结果未知" value={String(overview.unknownDeliveries)} detail="可能已发送，系统暂停自动重发；需核对邮箱" tone={overview.unknownDeliveries > 0 ? "warning" : "neutral"} />
-          <MetricCard label="近24小时缺失扫描" value={String(overview.missingScanHours)} detail="过去24个完整UTC小时中无扫描记录的小时数；新启用时也会出现" tone={overview.missingScanHours > 0 ? "warning" : "neutral"} />
+          <MetricCard label="近 24 小时投递结果未知" value={String(overview.recentUnknown)} detail={`历史累计 ${overview.unknownDeliveries} 条，可能已发送，暂停自动重发`} tone={overview.recentUnknown > 0 ? "warning" : "neutral"} />
+          <MetricCard label="近24小时缺失扫描" value={String(overview.missingScanHours)} detail="最近 24 个应到小时中没有扫描记录的小时数" tone={overview.missingScanHours > 0 ? "warning" : "neutral"} />
+          <MetricCard label="应到扫描未确认" value={String(overview.incompleteHours)} detail="包括缺失、评估异常及投递未完成" tone={overview.incompleteHours ? "warning" : "neutral"} />
+          <MetricCard label="超时待发" value={String(overview.stalePending)} detail="全历史已过租约或无租约的待发记录" tone={overview.stalePending ? "warning" : "neutral"} />
+          <MetricCard label="最近应到复盘" value={overview.currentReviewIssue === null ? "已核实" : overview.currentReviewIssue === "LATE" ? "迟到后完成" : "待核查"} detail={overview.currentReviewIssue ? "查看运行对账中的复盘明细" : "已核对实际行情覆盖时间"} />
           <MetricCard label="未完成复盘" value={String(overview.pendingReviews)} detail="待首次复盘、待入场或观察中的正式信号" tone={overview.pendingReviews > 0 ? "warning" : "neutral"} />
         </div>
+        <Link prefetch={false} className="report-link" href="/dashboard/coverage">核对近 31 天的 744 个小时与 31 次日复盘</Link>
       </section>
 
       <section className="dashboard-section" aria-labelledby="performance-title">
         <div className="section-heading"><div><p className="eyebrow">只读统计</p><h2 id="performance-title">策略表现</h2></div><span className="section-note">{reviewPerformanceNote}</span></div>
-        <ReviewStateSummary total={overview.totalSentAdvisories} counts={overview.reviewStateCounts} />
-        <ReviewMetricGrid metrics={overview.reviewMetrics} />
+        <ReviewReport overview={overview} compact />
       </section>
 
       <section className="dashboard-two-column">

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Expiry } from "./expiry";
+import { readingCost } from "@/lib/signal-advisory/reading-cost";
 
 import { directionLabel, evaluationStatusLabel, formatDateTime, formatNumber, formatPercent, formatR, formatScore, reasonLabel, regimeLabel, reviewStatusLabel } from "@/lib/dashboard/presenters";
 
@@ -35,8 +37,8 @@ export function PageHeader(props: Readonly<{ eyebrow: string; title: string; des
   );
 }
 
-export function DirectionBadge(props: Readonly<{ direction: "LONG" | "SHORT" }>) {
-  return <StatusBadge tone={props.direction === "LONG" ? "success" : "warning"}>{directionLabel(props.direction)}</StatusBadge>;
+export function DirectionBadge(props: Readonly<{ direction: "LONG" | "SHORT" | "UNKNOWN" }>) {
+  return <StatusBadge tone="neutral">{directionLabel(props.direction)}</StatusBadge>;
 }
 
 export function EvaluationTable(props: Readonly<{ rows: readonly import("@/lib/dashboard/types").DashboardEvaluation[] }>) {
@@ -49,7 +51,7 @@ export function EvaluationTable(props: Readonly<{ rows: readonly import("@/lib/d
             <th>币种</th>
             <th>方向</th>
             <th>检测结果</th>
-            <th>评分</th>
+            <th>规则匹配度</th>
             <th>等级</th>
             <th>交易方向</th>
             <th>BTC环境</th>
@@ -85,35 +87,42 @@ export function EvaluationTable(props: Readonly<{ rows: readonly import("@/lib/d
 export function AdvisoryTable(props: Readonly<{ rows: readonly (import("@/lib/dashboard/types").DashboardAdvisory | import("@/lib/dashboard/types").DashboardReview)[]; review?: boolean }>) {
   return (
     <div className="table-wrap">
-      <table className="data-table">
+      <table className="data-table responsive-table advisory-table">
         <thead>
           <tr>
-            <th>信号时间</th>
-            <th>币种</th>
-            <th>方向</th>
-            <th>等级</th>
-            <th>评分</th>
-            <th>参考进场</th>
-            <th>止损</th>
-            <th>止盈</th>
-            <th>{props.review ? "复盘状态" : "邮件状态"}</th>
-            {props.review ? <><th>入场时间</th><th>退出时间</th><th>退出参考</th><th>最近检查</th><th>结果 R</th><th>复盘说明</th></> : <><th>发送时间</th><th>人工记录</th></>}
+            <th>币种与方向</th><th>入场参考截止</th><th>收盘 / 邮件接受</th>
+            <th>{props.review ? "理论触价" : "投递状态"}</th>
+            <th>参考进场</th><th>止损 / 止盈</th><th>往返成本估算<br />每边 10 / 15 bp</th><th>规则匹配度</th>
+            {props.review ? <><th>理论入场 / 退出</th><th>退出参考 / 理论 R</th><th>开盘穿越止损</th><th>最近检查</th><th>复盘说明</th></> : <th>人工记录</th>}
           </tr>
         </thead>
         <tbody>
-          {props.rows.map((row) => (
+          {props.rows.map(row => (
             <tr key={row.signalId}>
-              <td>{formatDateTime(row.signalTime)}</td>
-              <td className="strong-cell">{row.symbol}</td>
-              <td><DirectionBadge direction={row.direction} /></td>
-              <td><StatusBadge tone={row.grade === "A" ? "success" : "neutral"}>{row.grade} 级</StatusBadge></td>
-              <td>{formatScore(row.score)}</td>
-              <td>{formatNumber(row.suggestedEntryReference, 8)}</td>
-              <td>{formatNumber(row.stopLoss, 8)}</td>
-              <td>{formatNumber(row.takeProfit, 8)}</td>
-              <td>{props.review && "reviewStatus" in row ? <StatusBadge title={row.reviewReason ?? undefined} tone={row.reviewStatus === "TP" ? "success" : row.reviewStatus === "SL" || row.reviewStatus === "AMBIGUOUS" ? "danger" : "neutral"}>{reviewStatusLabel(row.reviewStatus)}</StatusBadge> : row.deliveryStatus === "SENT" ? <StatusBadge tone="success">已发送</StatusBadge> : row.deliveryStatus === "UNKNOWN" ? <StatusBadge tone="warning" title="可能已发送，暂停自动重发，请核对邮箱">投递结果未知</StatusBadge> : row.deliveryStatus === "FAILED" ? <StatusBadge tone="danger">发送失败</StatusBadge> : <StatusBadge tone="warning">待发送</StatusBadge>}</td>
-              {props.review && "reviewStatus" in row ? <><td>{formatDateTime(row.entryCandleTime)}</td><td>{formatDateTime(row.exitCandleTime)}</td><td>{formatNumber(row.exitReference, 8)}</td><td>{formatDateTime(row.lastEvaluatedCandleTime)}</td><td>{formatR(row.resultR)}</td><td>{row.reviewReason ?? "—"}</td></> : <td>{formatDateTime(row.sentAt)}</td>}
-              {!props.review && <td>{row.deliveryStatus === "SENT" ? <a href={`/dashboard/signals/${row.signalId}/feedback`}>记录反馈</a> : "—"}</td>}
+              <td data-label="币种与方向" className="strong-cell">
+                <span>{row.symbol} <DirectionBadge direction={row.direction} />
+                  <small className="snapshot-note">{row.strategyVersion} · {row.hasSnapshot ? "有快照" : "缺快照"}</small>
+                </span>
+              </td>
+              <td data-label="入场参考截止"><Expiry until={row.signalValidUntil} /></td>
+              <td data-label="收盘 / 邮件接受"><span>{formatDateTime(row.signalTime)}<br />{formatDateTime(row.sentAt)}</span></td>
+              <td data-label={props.review ? "理论触价" : "投递状态"}>{props.review && "reviewStatus" in row ?
+                <StatusBadge title={row.reviewReason ?? undefined} tone={row.reviewStatus === "SL" || row.reviewStatus === "AMBIGUOUS" ? "warning" : "neutral"}>{reviewStatusLabel(row.reviewStatus)}</StatusBadge>
+                : row.deliveryStatus === "SENT" ? <StatusBadge tone="success">已发送</StatusBadge>
+                : row.deliveryStatus === "UNKNOWN" ? <StatusBadge tone="warning" title="可能已发送，暂停自动重发，请核对邮箱">投递结果未知</StatusBadge>
+                : row.deliveryStatus === "FAILED" ? <StatusBadge tone="danger">发送失败</StatusBadge> : <StatusBadge tone="warning">待发送</StatusBadge>}</td>
+              <td data-label="参考进场">{formatNumber(row.suggestedEntryReference, 8)}</td>
+              <td data-label="止损 / 止盈">{formatNumber(row.stopLoss, 8)} / {formatNumber(row.takeProfit, 8)}</td>
+              <td data-label="成本估算 10 / 15 bp">{readingCost(row.suggestedEntryReference, row.stopLoss)}</td>
+              <td data-label="规则匹配度"><span>{formatScore(row.score)} · {row.grade ? row.grade + " 级" : "未知"}</span></td>
+              {props.review && "reviewStatus" in row ? <>
+                <td data-label="理论入场 / 退出"><span>{formatDateTime(row.entryCandleTime)}<br />{formatDateTime(row.exitCandleTime)}</span></td>
+                <td data-label="退出参考 / 理论 R">{formatNumber(row.exitReference, 8)} / {formatR(row.resultR)}</td>
+                <td data-label="开盘穿越止损">{row.reviewStatus !== "SL" ? "—" : row.stopGapR === null ? "未知" :
+                  row.stopGapR > 0 ? "穿越 " + formatNumber(row.stopGapR, 4) + "R" : "未穿越"}</td>
+                <td data-label="最近检查">{formatDateTime(row.lastEvaluatedCandleTime)}</td>
+                <td data-label="复盘说明">{row.reviewReason ?? "—"}</td>
+              </> : <td data-label="人工记录">{row.deliveryStatus === "SENT" ? <Link href={`/dashboard/signals/${row.signalId}/feedback`}>记录反馈</Link> : "—"}</td>}
             </tr>
           ))}
         </tbody>

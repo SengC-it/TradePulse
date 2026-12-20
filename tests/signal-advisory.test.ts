@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import nodemailer from "nodemailer";
 
 import { RESEARCH_SYMBOLS, STRATEGY_VERSION, type ResearchSymbol } from "@/lib/config/constants";
@@ -30,9 +30,12 @@ import type {
 } from "@/lib/signal-advisory/types";
 import type { Candle, MarketSnapshot } from "@/lib/market-data/types";
 
+beforeEach(() => { vi.stubEnv("VERCEL_ENV", "production"); });
+afterEach(() => { vi.unstubAllEnvs(); });
+
 const HOUR_MS = 3_600_000;
 const FOUR_HOUR_MS = 14_400_000;
-const EVALUATION_TIME = 4_000_000_000;
+const EVALUATION_TIME = Date.parse("2026-08-23T00:05:00Z");
 
 async function withSmtpEnvironment<T>(
   alertEmailFrom: string | undefined,
@@ -142,8 +145,8 @@ function makeSnapshot(
   const evaluationTime = options.evaluationTime ?? EVALUATION_TIME;
   const symbols = Object.fromEntries(
     RESEARCH_SYMBOLS.map((symbol) => {
-      const candles1h = alignCandles(makeSignalCandles(symbol), evaluationTime - 1_000);
-      const candles4h = alignCandles(makeTrendCandles(symbol), evaluationTime - 1_000);
+      const candles1h = alignCandles(makeSignalCandles(symbol), Math.floor(evaluationTime / HOUR_MS) * HOUR_MS - 1);
+      const candles4h = alignCandles(makeTrendCandles(symbol), Math.floor(evaluationTime / FOUR_HOUR_MS) * FOUR_HOUR_MS - 1);
       const serverTime = evaluationTime + (options.stale ? HOUR_MS : 0);
       return [
         symbol,
@@ -408,11 +411,11 @@ describe("same-close advisory delivery", () => {
   });
 });
 
-it("warns about correlated alerts and keeps the return below the risk disclosure", () => {
+it("warns about correlated alerts without promoting a compounded index", () => {
   const email = renderSignalAdvisoryEmail({ ...exampleAdvisory("LONG"), sameDirectionPeers: ["ETHUSDT"], openSameDirection: 22 });
   expect(email.text).toContain("未结束周期：22");
   expect(email.text).toContain("风险集中");
-  expect(email.text.indexOf("不代表账户收益")).toBeLessThan(email.text.indexOf("理论复合收益"));
+  expect(email.text).not.toContain("理论复合收益");
 });
 
 function exampleAdvisory(direction: "LONG" | "SHORT"): SignalAdvisory {
@@ -450,23 +453,20 @@ function exampleAdvisory(direction: "LONG" | "SHORT"): SignalAdvisory {
 }
 
 describe("signal advisory identity and email", () => {
-  it.each([[0.1443, "+14.43%"], [-0.37410572777154, "-37.41%"], [0, "0.00%"], [-1, "-100.00%"]] as const)("renders the model's dynamic return %s", (rate, displayed) => {
-    const rendered = renderSignalAdvisoryEmail(exampleAdvisory("LONG"), {
-      status: "AVAILABLE", strategyVersion: STRATEGY_VERSION, rate, cycles: 273, asOf: "2026-10-24T00:00:00Z",
-    });
-    expect(rendered.text).toContain("策略模型：4H趋势＋1H回踩突破（baseline-001）");
-    expect(rendered.text).toContain(`此策略模型已完成周期理论复合收益：${displayed}`);
-    expect(rendered.text).toContain("已完成 273 个周期");
-    expect(rendered.text).toContain("未扣成本，未考虑仓位及信号重叠，不代表账户收益");
-  });
-
-  it("does not substitute zero or another model's performance for missing data", () => {
-    const advisory = exampleAdvisory("SHORT");
-    expect(renderSignalAdvisoryEmail(advisory).text).toContain("理论复合收益：暂不可用");
-    expect(renderSignalAdvisoryEmail(advisory, { status: "NO_COMPLETED_CYCLES" }).text).toContain("理论复合收益：暂无已完成周期");
-    expect(renderSignalAdvisoryEmail(advisory, {
-      status: "AVAILABLE", strategyVersion: "another-model", rate: 0.1443, cycles: 3, asOf: "2026-10-24T00:00:00Z",
-    }).text).not.toContain("+14.43%");
+  it("keeps the gross index off reminders even when a legacy caller provides it", () => {
+    const advisory = exampleAdvisory("LONG");
+    const generated = new Date("2026-08-23T00:59:59Z");
+    const rendered = renderSignalAdvisoryEmail(advisory, {
+      status: "AVAILABLE", strategyVersion: STRATEGY_VERSION, rate: 0.1443, cycles: 273, asOf: "2026-10-24T00:00:00Z",
+    }, generated);
+    expect(rendered.text).toBe(renderSignalAdvisoryEmail(advisory, undefined, generated).text);
+    expect(rendered.text).toContain("不足 1 分钟");
+    expect(rendered.text).not.toMatch(/复合收益|14\.43%/);
+    expect(renderSignalAdvisoryEmail(advisory, undefined, new Date(advisory.signalValidUntil)).text).toContain("生成时剩余：已过期");
+    const broken = renderSignalAdvisoryEmail({ ...advisory, suggestedEntryReference: NaN, signalValidUntil: "bad" });
+    expect(broken.text).toContain("参考进场：未知");
+    expect(broken.text).toContain("15 bp）：未知");
+    expect(broken.text).toContain("生成时剩余：未知");
   });
 
   it("ends a stalled SMTP call after 45 seconds and closes the transport", async () => {
@@ -486,7 +486,7 @@ describe("signal advisory identity and email", () => {
   it("blocks non-production Vercel SMTP before creating dependencies or using an injected transport", async () => {
     const sendMail = vi.fn();
     try {
-      for (const env of ["preview", "development"]) {
+      for (const env of ["preview", "development", "", undefined]) {
         vi.stubEnv("VERCEL_ENV", env);
         expect(() => createDefaultSignalAdvisoryScanDependencies()).toThrow("EMAIL_ENVIRONMENT_BLOCKED");
         await withSmtpEnvironment(undefined, async () => {
@@ -522,7 +522,7 @@ describe("signal advisory identity and email", () => {
     for (const direction of ["LONG", "SHORT"] as const) {
       const rendered = renderSignalAdvisoryEmail(exampleAdvisory(direction));
       const expectedDirection = direction === "LONG" ? "看涨（做多）" : "看跌（做空）";
-      expect(rendered.subject).toBe(`【Trade Pulse】BTCUSDT ${expectedDirection}｜85分`);
+      expect(rendered.subject).toBe(`【Trade Pulse】BTCUSDT ${expectedDirection}｜入场参考`);
       expect(rendered.text).toContain("Trade Pulse 信号提醒");
       expect(rendered.text).toContain("币种：BTCUSDT（比特币）");
       expect(rendered.text).toContain(`方向：${expectedDirection}`);
@@ -530,7 +530,7 @@ describe("signal advisory identity and email", () => {
       expect(rendered.text).toContain("入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）");
       expect(rendered.text).toContain("止损：98");
       expect(rendered.text).toContain("止盈：104");
-      expect(rendered.text).toContain("规则评分：85分（不是胜率或盈利概率）");
+      expect(rendered.text).toContain("规则匹配度：85分（不代表胜率或盈利概率）");
       expect(rendered.text).toContain("仅供参考，请自行决定是否交易。");
       expect(rendered.text).toContain("系统不会自动下单或替你做交易决定。");
       for (const internalField of [
@@ -591,29 +591,29 @@ describe("signal advisory identity and email", () => {
         const rendered = renderSignalAdvisoryEmail(advisory, undefined, new Date("2026-08-23T00:05:55.000Z"));
         expect(rendered.text).toBe([
           "Trade Pulse 信号提醒",
-          "",
           "币种：BTCUSDT（比特币）",
           `方向：${direction === "LONG" ? "看涨（做多）" : "看跌（做空）"}`,
-          "策略模型：4H趋势＋1H回踩突破（baseline-001）",
           "信号收盘时间：2026-08-23 08:00:00（Asia/Shanghai）",
           "邮件生成时间：2026-08-23 08:05:55（Asia/Shanghai）",
-          "生成时入场参考剩余整分钟：54，请按下方失效时间核对。",
-          "最近复盘已记录的同币同向未结束周期：未知（不含尚未复盘的提醒，非实际持仓）",
+          "入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）",
+          "生成时剩余：54 整分钟。请按截止时间核对，到达可能延迟。",
+          "到期仅表示入场参考结束，不要求平仓。",
+          "",
+          "复盘覆盖至：未知",
+          "同币同向未结束周期：未知｜覆盖后另发：未知（不含本批）",
           "信号收盘参考价：100",
           "参考进场：100",
           `止损：${advisory.stopLoss}`,
           `止盈：${advisory.takeProfit}`,
-          "规则评分：85分（不是胜率或盈利概率）",
-          "入场参考有效至：2026-08-23 09:00:00（Asia/Shanghai）",
-          "有效期只表示入场参考时段，不是已持有时的平仓期限。",
-          "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
+          "往返成本估算（每边 10 / 15 bp）：0.100R / 0.150R",
+          "规则匹配度：85分（不代表胜率或盈利概率）",
           "",
+          "1R 为参考进场到止损的价差。两边均按原进场价估算，未计资金费。",
+          "以上为理论观察，未结束周期不代表实际持仓。触价不保证成交。",
+          "策略模型：4H趋势＋1H回踩突破（baseline-001）",
           "仅供参考，请自行决定是否交易。",
           "是否开仓、开多少、何时平仓均由你人工决定。",
           "系统不会自动下单或替你做交易决定。",
-          "",
-          "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
-          "此策略模型已完成周期理论复合收益：暂不可用",
         ].join("\n"));
         expect(rendered.text).not.toContain("当前价格：");
         expect(advisory).toEqual(before);
@@ -663,9 +663,9 @@ describe("signal advisory identity and email", () => {
       address: "zunxian.chi@gmail.com",
     });
     expect(mail?.to).toBe("sheng.chi@qq.com");
-    expect(mail?.subject).toBe("【Trade Pulse】BTCUSDT 看涨（做多）｜85分");
+    expect(mail?.subject).toBe("【Trade Pulse】BTCUSDT 看涨（做多）｜入场参考");
     expect(mail?.text).toContain("仅供参考，请自行决定是否交易。");
-    expect(mail?.text).toContain("此策略模型已完成周期理论复合收益：+14.43%");
+    expect(mail?.text).not.toContain("理论复合收益");
     expect(mail?.text).toContain("策略模型：4H趋势＋1H回踩突破（baseline-001）");
     expect(mail?.headers).toMatchObject({
       "X-TradePulse-Signal-ID": exampleAdvisory("LONG").signalId,
@@ -730,35 +730,45 @@ describe("signal advisory scan", () => {
       if (peers.length) expect(renderSignalAdvisoryEmail(advisory).text).toContain(peers.join("、"));
     }
   });
-  it("loads the model performance once and passes it to all signal emails", async () => {
-    const performance = { status: "AVAILABLE", strategyVersion: STRATEGY_VERSION, rate: 0.1443, cycles: 273, asOf: new Date(EVALUATION_TIME).toISOString() } as const;
-    const load = vi.fn(async () => performance);
-    const send = vi.fn(async () => ({ emailMessageId: "<test>" }));
-    const result = await runSignalAdvisoryScan({ dependencies: { ...dependencies({ store: new MemoryStore(), send }), loadCompletedCycleReturn: load } });
-    expect(result.signalsSent).toBeGreaterThan(1);
-    expect(load).toHaveBeenCalledExactlyOnceWith(STRATEGY_VERSION, performance.asOf);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ strategyVersion: STRATEGY_VERSION }), performance);
+  it("freezes one context with open and post-review counts, leaving the persisted identity untouched", async () => {
+    const through = "2026-08-22T16:14:59.999Z";
+    const alertContext = vi.fn(async () => ({ through, counts: { BTCUSDTLONG: { active: 22, recent: 3 } } }));
+    const store = Object.assign(new MemoryStore(), { alertContext });
+    const send = vi.fn(async (a: SignalAdvisory) => ({ emailMessageId: "<" + a.signalId + ">" }));
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send }) });
+    expect(result.signalsSent).toBe(5);
+    expect(alertContext).toHaveBeenCalledTimes(1);
+    const rows = send.mock.calls.map(([a]) => a);
+    expect(rows.find(a => a.symbol === "BTCUSDT")).toMatchObject({ reviewThrough: through, openSameDirection: 22, recentSameDirection: 3 });
+    expect(rows.find(a => a.symbol === "ETHUSDT")).toMatchObject({ reviewThrough: through, openSameDirection: 0, recentSameDirection: 0 });
+    for (const a of rows) {
+      expect(a).toMatchObject({ signalId: buildDeterministicSignalId(a), strategyVersion: STRATEGY_VERSION });
+      expect(store.advisories.get(a.signalId)).not.toHaveProperty("reviewThrough");
+    }
   });
 
-  it("sends with unavailable statistics when the optional read fails", async () => {
-    const send = vi.fn(async () => ({ emailMessageId: "<test>" }));
-    const result = await runSignalAdvisoryScan({ dependencies: {
-      ...dependencies({ store: new MemoryStore(), send }),
-      loadCompletedCycleReturn: async () => { throw new Error("private database details"); },
+  it.each(["failure", "timeout"])("never waits for optional reading context on %s", async mode => {
+    const store = Object.assign(new MemoryStore(), { alertContext: async () => {
+      if (mode === "failure") throw new Error("private database details");
+      return new Promise<undefined>(() => {});
     } });
-    expect(result.signalsSent).toBeGreaterThan(0);
-    expect(result.errors).toContain("COMPLETED_CYCLE_RETURN_UNAVAILABLE");
-    expect(send).toHaveBeenCalledWith(expect.anything(), { status: "UNAVAILABLE" });
-    expect(JSON.stringify(result)).not.toContain("private database details");
+    const send = vi.fn(async (a: SignalAdvisory) => ({ emailMessageId: "<" + a.signalId + ">" }));
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send }) });
+    expect(result).toMatchObject({ signalsSent: 5, errors: [] });
+    for (const [a] of send.mock.calls) expect(renderSignalAdvisoryEmail(a).text).toContain("未结束周期：未知｜覆盖后另发：未知");
   });
 
-  it("skips delivery if statistics loading crosses the signal expiry", async () => {
+  it("skips delivery if a mandatory claim crosses the signal expiry", async () => {
     let clock = EVALUATION_TIME;
     const send = vi.fn();
-    const result = await runSignalAdvisoryScan({ dependencies: {
-      ...dependencies({ store: new MemoryStore(), send, now: () => clock }),
-      loadCompletedCycleReturn: async () => { clock += HOUR_MS; return { status: "NO_COMPLETED_CYCLES" }; },
-    } });
+    const store = new MemoryStore();
+    const claim = store.claimSignal.bind(store);
+    vi.spyOn(store, "claimSignal").mockImplementation(async (...args) => {
+      const result = await claim(...args);
+      clock += HOUR_MS;
+      return result;
+    });
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send, now: () => clock }) });
     expect(result.errors).toContain("ADVISORY_EXPIRED_BEFORE_SEND");
     expect(send).not.toHaveBeenCalled();
   });
@@ -885,6 +895,42 @@ describe("signal advisory scan", () => {
     expect(send).not.toHaveBeenCalled();
     expect(result.errors).toContain("ADVISORY_EXPIRED_BEFORE_SEND");
   });
+  it.each(["1h", "4h", "offset", "clock", "gap"])("holds the whole batch on a %s mismatch and records the scope", async mode => {
+    const snapshot = structuredClone(makeSnapshot());
+    const item = snapshot.symbols.SOLUSDT;
+    if (item.status !== "VALID") throw new Error("fixture");
+    if (mode === "offset") Object.assign(snapshot.serverTime!, { estimatedClockOffsetMs: 60_001 });
+    else if (mode === "clock") Object.assign(item.datasets["4h"], { serverTime: EVALUATION_TIME - 1 });
+    else if (mode === "gap") Object.assign(item.datasets["1h"].candles[2]!, { openTime: 0 });
+    else Object.assign(item.datasets[mode === "1h" ? "1h" : "4h"].candles.at(-1)!, { closeTime: EVALUATION_TIME - 1 });
+    const store = new MemoryStore();
+    const send = vi.fn();
+    const result = await runSignalAdvisoryScan({ dependencies: dependencies({ store, send, snapshot }) });
+    expect(result).toMatchObject({ dataFreshness: "NO_SIGNAL", signalsSent: 0, errors: ["NO_SIGNAL_DATA_NOT_FRESH"] });
+    expect(store.events.at(-1)?.metadata).toMatchObject({ invalidSymbols: mode === "offset" ? [...RESEARCH_SYMBOLS] : ["SOLUSDT"] });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("rejects an elapsed slot before claiming, and does not silently scan the next hour", async () => {
+    const store = new MemoryStore();
+    await expect(runSignalAdvisoryScan({ dependencies: dependencies({ store }), scheduledFor: new Date(EVALUATION_TIME - HOUR_MS) }))
+      .rejects.toThrow("SCAN_SLOT_EXPIRED");
+    expect(store.runs.size).toBe(0);
+  });
+
+  it.each(["FAILED_DELIVERY", "DELIVERY_MISMATCH", "INVALID_EVALUATIONS", "error"])("never reports complete on %s", async issue => {
+    const store = Object.assign(new MemoryStore(), { checkCoverage: async () => {
+      if (issue === "error") throw new Error("private details");
+      return issue;
+    } });
+    const send = vi.fn(async () => ({ emailMessageId: "<accepted>" }));
+    const deps = dependencies({ store, send });
+    const result = await runSignalAdvisoryScan({ dependencies: deps });
+    expect(result).toMatchObject({ outcome: "PARTIAL", errors: [issue === "error" ? "COVERAGE_UNAVAILABLE" : "COVERAGE_" + issue] });
+    await runSignalAdvisoryScan({ dependencies: deps });
+    expect(send).toHaveBeenCalledTimes(5);
+  });
+
   it("sends a valid formal signal, records it, and logs the scan", async () => {
     const store = new MemoryStore();
     const sent: SignalAdvisory[] = [];
@@ -1019,13 +1065,13 @@ describe("signal advisory scan", () => {
       scheduledFor: "2026-08-23T00:05:00.000Z",
     });
     const nextCycle = await runSignalAdvisoryScan({
-      dependencies: dependencies({ store, send }),
+      dependencies: dependencies({ store, send, now: () => EVALUATION_TIME + HOUR_MS }),
       scheduledFor: "2026-08-23T01:05:00.000Z",
     });
 
     expect(first.outcome).toBe("SUCCESS");
     expect(repeatedSameRun.outcome).toBe("SKIPPED");
-    expect(nextCycle.signalsSkipped).toBeGreaterThan(0);
+    expect(nextCycle).toMatchObject({ outcome: "NO_SIGNAL", dataFreshness: "NO_SIGNAL", signalsSent: 0 });
     expect(sendCount).toBe(first.signalsSent);
   });
 
@@ -1051,7 +1097,7 @@ describe("signal advisory scan", () => {
           return { emailMessageId: "<retry-message-id>" };
         },
       }),
-      scheduledFor: "2026-08-23T01:05:00.000Z",
+      scheduledFor: "2026-08-23T00:10:00.000Z",
     });
 
     expect(result.outcome).toBe("PARTIAL");

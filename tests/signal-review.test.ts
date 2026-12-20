@@ -79,7 +79,7 @@ function kline(openTime: number, overrides: Partial<ReviewCandle> = {}): readonl
 
 function baseStore(overrides: Partial<SignalReviewStore> = {}): SignalReviewStore {
   return {
-    claimDailyReviewRun: vi.fn().mockResolvedValue({ action: "RUN", runId: "run-1" }),
+    claimDailyReviewRun: vi.fn().mockResolvedValue({ action: "RUN", runId: "run-1", attempt: 1 }),
     completeDailyReviewRun: vi.fn().mockResolvedValue(undefined),
     loadSentAdvisories: vi.fn().mockResolvedValue([]),
     ensureReviewRows: vi.fn().mockResolvedValue(0),
@@ -94,12 +94,44 @@ describe("M6 daily signal review engine", () => {
     const store = baseStore();
     if (fail) vi.mocked(store.loadSentAdvisories).mockRejectedValue(new Error("offline"));
     const now = vi.fn().mockReturnValueOnce(baseTime).mockReturnValue(baseTime + 2500);
-    await runDailySignalReview({ dependencies: {
-      store, now, marketData: { getServerTime: vi.fn(), getClosedCandles: vi.fn() },
+    const outcome = await runDailySignalReview({ dependencies: {
+      store, now, marketData: { getServerTime: vi.fn(async () => baseTime + 2000), getClosedCandles: vi.fn() },
     } });
+    expect(outcome.outcome).toBe(fail ? "FAILED" : "SUCCEEDED");
     expect(store.completeDailyReviewRun).toHaveBeenCalledWith(expect.objectContaining({
       completedAt: new Date(baseTime + 2500).toISOString(),
     }));
+  });
+
+  it.each([
+    ["LONG", 95, 110, 92, 0.6],
+    ["SHORT", 105, 90, 108, 0.6],
+    ["LONG", 95, 110, 95, 0],
+  ] as const)("measures %s open gaps separately from the frozen result at stop %s", (direction, stopLoss, takeProfit, open, gap) => {
+    const state = evaluateReview({
+      advisory: advisory({ direction, stopLoss, takeProfit }),
+      state: createInitialReviewState("signal-1"),
+      candles: [candle(baseTime + minute), candle(baseTime + 2 * minute, { open, high: open + 1, low: open - 1, close: open })],
+      now: baseTime + 3 * minute,
+    });
+    expect(state).toMatchObject({ status: "SL", resultR: -1, exitReference: stopLoss, stopGapR: gap });
+  });
+
+  it("marks an unconfirmed daily lease as pending and never reads the market", async () => {
+    const store = baseStore({ claimDailyReviewRun: vi.fn().mockResolvedValue({ action: "SKIP_IN_PROGRESS", runId: "run-1" }) });
+    const marketData = { getServerTime: vi.fn(), getClosedCandles: vi.fn() };
+    const result = await runDailySignalReview({ dependencies: { store, marketData, now: () => baseTime } });
+    expect(result).toMatchObject({ ok: false, outcome: "SKIPPED", skipReason: "SKIP_IN_PROGRESS" });
+    expect(marketData.getServerTime).not.toHaveBeenCalled();
+    expect(store.completeDailyReviewRun).not.toHaveBeenCalled();
+  });
+
+  it("does not invent a watermark when the exchange clock is missing or skewed", async () => {
+    const store = baseStore();
+    const marketData = { getServerTime: vi.fn(async () => baseTime + minute + 1), getClosedCandles: vi.fn() };
+    const result = await runDailySignalReview({ dependencies: { store, marketData, now: () => baseTime } });
+    expect(result).toMatchObject({ outcome: "FAILED", errors: ["REVIEW_CLOCK_INVALID"] });
+    expect(vi.mocked(store.completeDailyReviewRun).mock.calls[0]?.[0].coverageThrough).toBeUndefined();
   });
 
   it("resolves LONG and SHORT entries using closed 1m candles", () => {
@@ -206,6 +238,7 @@ describe("M6 daily signal review engine", () => {
     expect(store.saveReviewState).toHaveBeenCalledWith(
       expect.objectContaining({ status: "TP", resultR: 2, exitCandleTime: new Date(baseTime + 4 * minute).toISOString() }),
       new Date(baseTime + 6 * minute).toISOString(),
+      expect.objectContaining({ runId: "run-1", attempt: 1 }),
     );
   });
 
@@ -237,6 +270,7 @@ describe("M6 daily signal review engine", () => {
     expect(store.saveReviewState).toHaveBeenCalledWith(
       expect.objectContaining({ status: "OPEN", lastEvaluatedCandleTime: new Date(baseTime + 5 * minute).toISOString() }),
       new Date(baseTime + 6 * minute).toISOString(),
+      expect.objectContaining({ runId: "run-1", attempt: 1 }),
     );
   });
 
@@ -273,6 +307,7 @@ describe("M6 daily signal review engine", () => {
     expect(store.saveReviewState).toHaveBeenCalledWith(
       expect.objectContaining({ status: "SL", resultR: -1, exitCandleTime: new Date(baseTime + 4 * minute).toISOString() }),
       new Date(baseTime + 6 * minute).toISOString(),
+      expect.objectContaining({ runId: "run-1", attempt: 1 }),
     );
   });
 
@@ -359,10 +394,11 @@ describe("M6 daily signal review engine", () => {
     const result = await runDailySignalReview({ dependencies });
 
     expect(result).toMatchObject({ outcome: "SUCCEEDED", considered: 1, created: 1, updated: 1, resolved: 1 });
-    expect(store.ensureReviewRows).toHaveBeenCalledWith([sent]);
+    expect(store.ensureReviewRows).toHaveBeenCalledWith([sent], expect.objectContaining({ runId: "run-1", attempt: 1 }));
     expect(store.saveReviewState).toHaveBeenCalledWith(
       expect.objectContaining({ status: "TP", resultR: 2 }),
       new Date(baseTime + 3 * minute).toISOString(),
+      expect.objectContaining({ runId: "run-1", attempt: 1 }),
     );
     expect(marketData.getClosedCandles).toHaveBeenCalledWith(
       "BTCUSDT",
@@ -456,6 +492,7 @@ describe("M6 daily signal review engine", () => {
         lastEvaluatedCandleTime: new Date(baseTime + 4 * minute).toISOString(),
       }),
       new Date(baseTime + 5 * minute).toISOString(),
+      expect.objectContaining({ runId: "run-1", attempt: 1 }),
     );
   });
 

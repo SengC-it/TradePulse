@@ -77,8 +77,12 @@ export const deliveryStatusLabel = (status: "PENDING" | "SENT" | "FAILED"): stri
   }
 };
 
-export const directionLabel = (direction: "LONG" | "SHORT"): string =>
-  direction === "LONG" ? "做多" : "做空";
+export const directionLabel = (direction: "LONG" | "SHORT" | "UNKNOWN"): string =>
+  direction === "LONG" ? "做多" : direction === "SHORT" ? "做空" : "方向未知";
+
+export function hasFeedbackConflict(rows: readonly { event: string }[]): boolean {
+  return rows.some(r => r.event === "ADOPTED") && rows.some(r => r.event === "SKIPPED");
+}
 
 export function maskRecipient(recipient: string | null | undefined): string {
   if (!recipient || !recipient.includes("@")) {
@@ -97,16 +101,17 @@ export function formatDateTime(value: string | null | undefined): string {
     return "—";
   }
   return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: process.env.APP_TIMEZONE ?? "Asia/Shanghai",
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    second: "2-digit",
+    hourCycle: "h23",
   })
     .format(date)
-    .replaceAll("/", "-");
+    .replaceAll("/", "-") + (date.getUTCMilliseconds() ? "." + String(date.getUTCMilliseconds()).padStart(3, "0") : "");
 }
 
 export function formatNumber(value: number | null | undefined, maximumFractionDigits = 2): string {

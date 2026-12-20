@@ -23,6 +23,8 @@ export type SignalClaimResult =
 export type SignalAdvisory = Readonly<{
   sameDirectionPeers?: readonly ResearchSymbol[];
   openSameDirection?: number;
+  reviewThrough?: string;
+  recentSameDirection?: number;
   consecutive?: boolean;
   signalId: string;
   symbol: ResearchSymbol;
@@ -89,11 +91,20 @@ export type AdvisoryHealth = Readonly<{
   lastErrorAt?: string | null;
   lastReview?: string | null;
   incompleteHours?: number;
+  missingHours?: number;
+  currentReviewIssue?: string | null;
   recentUnknown?: number;
+  lastReviewThrough?: string | null;
+  stalePending?: number;
   lastSuccessfulScan: string | null;
   lastEmailSent: string | null;
   lastError: string | null;
   strategyVersion: string;
+}>;
+
+export type AlertContext = Readonly<{
+  through: string;
+  counts: Record<string, { active: number; recent: number }>;
 }>;
 
 export type SignalAdvisoryStore = Readonly<{
@@ -119,10 +130,11 @@ export type SignalAdvisoryStore = Readonly<{
     failureReason: string;
   }): Promise<void>;
   markSignalUnknown(input: { signalId: string; executionToken: string; failureReason: string; emailMessageId?: string }): Promise<void>;
-  recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[]): Promise<void>;
+  recordStrategyEvaluations(rows: readonly SignalEvaluationRecord[], executionToken: string): Promise<void>;
   recordSystemEvent(input: SystemEventInput): Promise<void>;
   getHealth(): Promise<AdvisoryHealth>;
-  openCounts?(): Promise<Map<string, number>>;
+  alertContext?(signalTime: string): Promise<AlertContext | undefined>;
+  checkCoverage?(scheduledFor: string): Promise<string | null>;
   previousSent?(signalTime: string): Promise<Set<string>>;
 }>;
 
@@ -131,7 +143,6 @@ export type SignalAdvisoryScanDependencies = Readonly<{
     getMarketSnapshot(): Promise<MarketSnapshot>;
   };
   store: SignalAdvisoryStore;
-  loadCompletedCycleReturn?(strategyVersion: string, asOf: string): Promise<CompletedCycleReturn>;
   sendSignalEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, ...peers: SignalAdvisory[]): Promise<{ emailMessageId: string }>;
   now?: () => number;
   recipient: string;
@@ -139,6 +150,7 @@ export type SignalAdvisoryScanDependencies = Readonly<{
 
 export type SignalAdvisoryScanResult = Readonly<{
   outcome: "SUCCESS" | "NO_SIGNAL" | "PARTIAL" | "FAILED" | "SKIPPED";
+  skipReason?: "SKIP_COMPLETED" | "SKIP_IN_PROGRESS";
   scanId: string | null;
   runKey: string;
   strategyVersion: string;

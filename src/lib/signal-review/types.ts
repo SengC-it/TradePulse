@@ -47,6 +47,7 @@ export type ReviewState = Readonly<{
   exitCandleTime: string | null;
   exitReference: number | null;
   resultR: number | null;
+  stopGapR?: number | null;
   lastEvaluatedCandleTime: string | null;
   reason: string | null;
 }>;
@@ -61,13 +62,13 @@ export type ReviewMarketDataProvider = Readonly<{
   ): Promise<readonly ReviewCandle[]>;
 }>;
 
-export type ReviewRunClaim = Readonly<{
-  action: "RUN" | "SKIP_COMPLETED" | "SKIP_IN_PROGRESS";
-  runId: string;
-}>;
+export type ReviewOwner = Readonly<{ runId: string; attempt: number }>;
+export type ReviewRunClaim =
+  | ReviewOwner & Readonly<{ action: "RUN" }>
+  | Readonly<{ action: "SKIP_COMPLETED" | "SKIP_IN_PROGRESS"; runId: string }>;
 
-export type ReviewRunCompletion = Readonly<{
-  runId: string;
+export type ReviewRunCompletion = ReviewOwner & Readonly<{
+  coverageThrough?: string;
   status: "SUCCEEDED" | "PARTIAL" | "FAILED";
   advisoriesConsidered: number;
   reviewsCreated: number;
@@ -86,9 +87,9 @@ export type SignalReviewStore = Readonly<{
   }): Promise<ReviewRunClaim>;
   completeDailyReviewRun(input: ReviewRunCompletion): Promise<void>;
   loadSentAdvisories(): Promise<readonly ReviewAdvisory[]>;
-  ensureReviewRows(advisories: readonly ReviewAdvisory[]): Promise<number>;
+  ensureReviewRows(advisories: readonly ReviewAdvisory[], owner: ReviewOwner): Promise<number>;
   loadActiveReviews(): Promise<readonly ReviewState[]>;
-  saveReviewState(state: ReviewState, updatedAt: string): Promise<void>;
+  saveReviewState(state: ReviewState, updatedAt: string, owner: ReviewOwner): Promise<void>;
 }>;
 
 export type SignalReviewRunDependencies = Readonly<{
@@ -100,6 +101,7 @@ export type SignalReviewRunDependencies = Readonly<{
 
 export type SignalReviewRunResult = Readonly<{
   ok: boolean;
+  skipReason?: "SKIP_COMPLETED" | "SKIP_IN_PROGRESS";
   outcome: "SUCCEEDED" | "PARTIAL" | "FAILED" | "SKIPPED";
   runKey: string;
   considered: number;

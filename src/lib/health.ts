@@ -29,8 +29,11 @@ export function createHealthPayload(input: {
   const reviewTime = Date.parse(advisory?.lastReview ?? "");
   // At 16:30 UTC the Shanghai 00:15 review is due, with 15 minutes of grace.
   const due = Math.floor((now - 16.5 * 3600000) / 86400000) * 86400000 + 16.25 * 3600000;
+  const through = Date.parse(advisory?.lastReviewThrough ?? "");
   const connected = input.databaseConfigured && advisory !== undefined && advisory.lastError !== "HEALTH_CHECK_FAILED";
   const ok = connected && scanAge >= 0 && scanAge <= 75 * 60000 && reviewTime >= due && reviewTime <= now
+    && through >= due - 1 && through <= reviewTime && advisory.stalePending === 0
+    && (advisory.currentReviewIssue === null || advisory.currentReviewIssue === "LATE")
     && advisory.incompleteHours === 0 && advisory.recentUnknown === 0;
   return {
     status: ok ? "ok" : "degraded",

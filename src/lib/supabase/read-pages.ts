@@ -11,7 +11,8 @@ export async function readCompleteRange<T>(
   let total: number | null = null;
   let offset = start;
   for (;;) {
-    const requested = size === undefined ? 200 : Math.min(200, size - rows.length);
+    // An explicitly bounded page can be read in one trip if the API permits it.
+    const requested = size === undefined ? 200 : size - rows.length;
     const result = await fetchPage(offset, requested);
     if (result.error) throw result.error;
     if (result.count === null || !Number.isSafeInteger(result.count) || result.count < 0) {

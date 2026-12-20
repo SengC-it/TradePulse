@@ -209,7 +209,8 @@ export async function runDailySignalReview(input: Readonly<{
     throw new Error("scheduledFor must be a valid date");
   }
 
-  const runKey = buildDailyReviewRunKey(nowMs, timeZone);
+  const runKey = buildDailyReviewRunKey(scheduledDate.getTime(), timeZone);
+  if (runKey !== buildDailyReviewRunKey(nowMs, timeZone)) throw new Error("REVIEW_SLOT_EXPIRED");
   const nowIso = isoAt(nowMs);
   const claim = await dependencies.store.claimDailyReviewRun({
     runKey,
@@ -220,8 +221,9 @@ export async function runDailySignalReview(input: Readonly<{
 
   if (claim.action !== "RUN") {
     return {
-      ok: true,
+      ok: claim.action === "SKIP_COMPLETED",
       outcome: "SKIPPED",
+      skipReason: claim.action,
       runKey,
       considered: 0,
       created: 0,
@@ -240,12 +242,13 @@ export async function runDailySignalReview(input: Readonly<{
   try {
     const advisories = await dependencies.store.loadSentAdvisories();
     considered = advisories.length;
-    created = await dependencies.store.ensureReviewRows(advisories);
+    created = await dependencies.store.ensureReviewRows(advisories, claim);
     const advisoriesById = new Map(advisories.map((advisory) => [advisory.signalId, advisory]));
     const activeReviews = await dependencies.store.loadActiveReviews();
-    const serverTime = activeReviews.length > 0
-      ? await dependencies.marketData.getServerTime()
-      : nowMs;
+    const serverTime = await dependencies.marketData.getServerTime();
+    if (!Number.isSafeInteger(serverTime) || Math.abs(serverTime - now()) > REVIEW_ONE_MINUTE_MS) {
+      throw Object.assign(new Error("Invalid review clock"), { code: "REVIEW_CLOCK_INVALID" });
+    }
     const waitingRanges = new Map<ResearchSymbol, ReviewRange>();
     const openRanges = new Map<ResearchSymbol, ReviewRange>();
 
@@ -340,7 +343,7 @@ export async function runDailySignalReview(input: Readonly<{
     for (const state of activeReviews) {
       const next = finalStates.get(state.signalId) ?? state;
       if (stateChanged(state, next)) {
-        await dependencies.store.saveReviewState(next, isoAt(serverTime));
+        await dependencies.store.saveReviewState(next, isoAt(serverTime), claim);
         updated += 1;
         if (next.status !== "WAITING_ENTRY" && next.status !== "OPEN") {
           resolved += 1;
@@ -351,6 +354,8 @@ export async function runDailySignalReview(input: Readonly<{
     const status = errors.length > 0 ? "PARTIAL" : "SUCCEEDED";
     await dependencies.store.completeDailyReviewRun({
       runId: claim.runId,
+      attempt: claim.attempt,
+      coverageThrough: isoAt(Math.floor(serverTime / REVIEW_ONE_MINUTE_MS) * REVIEW_ONE_MINUTE_MS - 1),
       status,
       advisoriesConsidered: considered,
       reviewsCreated: created,
@@ -375,13 +380,14 @@ export async function runDailySignalReview(input: Readonly<{
     try {
       await dependencies.store.completeDailyReviewRun({
         runId: claim.runId,
+        attempt: claim.attempt,
         status: "FAILED",
         advisoriesConsidered: considered,
         reviewsCreated: created,
         reviewsUpdated: updated,
         reviewsResolved: resolved,
         errorCode: code,
-      completedAt: isoAt(now()),
+        completedAt: isoAt(now()),
       });
     } catch {
       // Preserve the original bounded failure; the run remains observable by its lease.

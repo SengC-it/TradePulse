@@ -3,6 +3,7 @@ import type { SendMailOptions, Transporter } from "nodemailer";
 
 import type { SignalAdvisory } from "./types.ts";
 import type { CompletedCycleReturn } from "./completed-cycle-return.ts";
+import { readingCost } from "./reading-cost.ts";
 import { DIGEST_FROM, deliveryGroups } from "./digest.ts";
 
 export type SignalEmailTransport = Pick<Transporter, "sendMail"> & Partial<Pick<Transporter, "close">>;
@@ -56,7 +57,7 @@ export class EmailEnvironmentBlockedError extends Error {
 }
 
 export function assertEmailEnvironment(): void {
-  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
+  if (process.env.VERCEL_ENV !== "production") {
     throw new EmailEnvironmentBlockedError();
   }
 }
@@ -114,6 +115,7 @@ export function getSmtpConfiguration(): SmtpConfiguration {
 }
 
 function displayPrice(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "未知";
   return new Intl.NumberFormat("en-US", {
     useGrouping: true,
     maximumFractionDigits: 8,
@@ -121,11 +123,12 @@ function displayPrice(value: number): string {
 }
 
 function displayScore(value: number): string {
+  if (!Number.isFinite(value)) return "未知";
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function displayDirection(direction: SignalAdvisory["direction"]): string {
-  return direction === "LONG" ? "看涨（做多）" : "看跌（做空）";
+  return direction === "LONG" ? "看涨（做多）" : direction === "SHORT" ? "看跌（做空）" : "未知";
 }
 
 function displaySymbol(symbol: SignalAdvisory["symbol"]): string {
@@ -138,6 +141,7 @@ function displaySymbol(symbol: SignalAdvisory["symbol"]): string {
 }
 
 function displayTime(value: string | Date): string {
+  if (!Number.isFinite(new Date(value).getTime())) return "未知";
   const timeZone = process.env.APP_TIMEZONE || "Asia/Shanghai";
   let formatter: Intl.DateTimeFormat;
   try {
@@ -165,62 +169,56 @@ function displayTime(value: string | Date): string {
   }
 
   const parts = Object.fromEntries(formatter.formatToParts(new Date(value)).map((part) => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}（${formatter.resolvedOptions().timeZone}）`;
+  const millis = new Date(value).getUTCMilliseconds();
+  const fraction = millis ? "." + String(millis).padStart(3, "0") : "";
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}${fraction}（${formatter.resolvedOptions().timeZone}）`;
 }
 
-export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date(), peers: readonly SignalAdvisory[] = []): RenderedSignalEmail {
+export function renderSignalAdvisoryEmail(advisory: SignalAdvisory, _completedCycleReturn?: CompletedCycleReturn, generatedAt = new Date(), peers: readonly SignalAdvisory[] = []): RenderedSignalEmail {
   const direction = displayDirection(advisory.direction);
   const digest = Date.parse(advisory.signalTime) >= DIGEST_FROM;
   const members = [advisory, ...peers];
   if (peers.length && (!digest || deliveryGroups(members).length !== 1 || new Set(members.map(a => a.signalId)).size !== members.length)) {
     throw new Error("INVALID_DIGEST_MEMBERS");
   }
-  const remaining = Math.max(0, Math.floor((Date.parse(advisory.signalValidUntil) - generatedAt.getTime()) / 60000));
-  const performance = completedCycleReturn?.status === "AVAILABLE"
-    && completedCycleReturn.strategyVersion === advisory.strategyVersion
-    && Number.isFinite(completedCycleReturn.rate) && completedCycleReturn.rate >= -1
-    ? completedCycleReturn : null;
-  const returnText = performance
-    ? new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(performance.rate)
-    : completedCycleReturn?.status === "NO_COMPLETED_CYCLES" ? "暂无已完成周期" : "暂不可用";
-
+  const delta = Date.parse(advisory.signalValidUntil) - generatedAt.getTime();
+  const remaining = !Number.isFinite(delta) ? "未知" : delta <= 0 ? "已过期"
+    : delta < 60_000 ? "不足 1 分钟" : Math.floor(delta / 60_000) + " 整分钟";
   return {
     subject: peers.length ? `【Trade Pulse】${direction}｜${members.length} 个候选｜${members.map(a => a.symbol).join("、")}`
-      : `【Trade Pulse】${advisory.symbol} ${direction}｜${displayScore(advisory.score)}分`,
+      : `【Trade Pulse】${advisory.symbol} ${direction}｜入场参考`,
     text: [
       "Trade Pulse 信号提醒",
-      "",
-      ...(digest ? [] : [`币种：${displaySymbol(advisory.symbol)}`]),
+      digest ? `同批币种：${members.map(a => a.symbol).join("、")}` : `币种：${displaySymbol(advisory.symbol)}`,
       `方向：${direction}`,
-      `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
       `信号收盘时间：${displayTime(advisory.signalTime)}`,
       `邮件生成时间：${displayTime(generatedAt)}`,
-      `生成时入场参考剩余整分钟：${remaining}，请按下方失效时间核对。`,
-      ...(peers.length ? ["同向候选可能同时回落，请留意风险集中。"] : []),
+      `入场参考有效至：${displayTime(advisory.signalValidUntil)}`,
+      `生成时剩余：${remaining}。请按截止时间核对，到达可能延迟。`,
+      "到期仅表示入场参考结束，不要求平仓。",
+      ...(!peers.length && advisory.sameDirectionPeers?.length
+        ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`] : []),
+      ...(peers.length || advisory.sameDirectionPeers?.length ? ["同向候选可能同时回落，请留意风险集中。"] : []),
       ...members.flatMap(a => [
-        ...(digest ? ["", `币种：${displaySymbol(a.symbol)}｜${a.consecutive === undefined ? "上小时记录未知" : a.consecutive ? "连续提醒" : "本轮首次提醒"}`] : []),
-        `最近复盘已记录的同币同向未结束周期：${a.openSameDirection ?? "未知"}（不含尚未复盘的提醒，非实际持仓）`,
+        "",
+        ...(digest ? [`币种：${displaySymbol(a.symbol)}｜${a.consecutive === undefined ? "上小时记录未知" : a.consecutive ? "连续提醒" : "本轮首次提醒"}`] : []),
+        `复盘覆盖至：${a.reviewThrough ? displayTime(a.reviewThrough) : "未知"}`,
+        `同币同向未结束周期：${a.openSameDirection ?? "未知"}｜覆盖后另发：${a.recentSameDirection ?? "未知"}（不含本批）`,
         `信号收盘参考价：${displayPrice(a.currentReferencePrice)}`,
         `参考进场：${displayPrice(a.suggestedEntryReference)}`,
         `止损：${displayPrice(a.stopLoss)}`,
         `止盈：${displayPrice(a.takeProfit)}`,
-        `规则评分：${displayScore(a.score)}分（不是胜率或盈利概率）`,
+        `往返成本估算（每边 10 / 15 bp）：${readingCost(a.suggestedEntryReference, a.stopLoss)}`,
+        `规则匹配度：${displayScore(a.score)}分（不代表胜率或盈利概率）`,
         ...(digest ? [`反馈：https://tradepulse-coral.vercel.app/dashboard/signals/${a.signalId}/feedback`] : []),
       ]),
-      ...(!peers.length && advisory.sameDirectionPeers?.length
-        ? [`同一收盘时点的其他同向候选：${advisory.sameDirectionPeers.join("、")}`, "同向候选可能同时回落，请留意风险集中。"]
-        : []),
-      `入场参考有效至：${displayTime(advisory.signalValidUntil)}`,
-      "有效期只表示入场参考时段，不是已持有时的平仓期限。",
-      "实际入场价变化会改变盈亏比；参考价未计手续费、滑点和资金费。",
       "",
+      "1R 为参考进场到止损的价差。两边均按原进场价估算，未计资金费。",
+      "以上为理论观察，未结束周期不代表实际持仓。触价不保证成交。",
+      `策略模型：${advisory.strategyVersion === "baseline-001" ? "4H趋势＋1H回踩突破" : "未登记模型"}（${advisory.strategyVersion}）`,
       "仅供参考，请自行决定是否交易。",
       "是否开仓、开多少、何时平仓均由你人工决定。",
       "系统不会自动下单或替你做交易决定。",
-      "",
-      "按已发送且已止盈／止损信号的参考价格收益逐笔复利；未扣成本，未考虑仓位及信号重叠，不代表账户收益。",
-      `此策略模型已完成周期理论复合收益：${returnText}`,
-      ...(performance ? [`统计范围：${advisory.strategyVersion} 全部币种及多空，已完成 ${performance.cycles} 个周期；查询时间 ${new Date(performance.asOf).toISOString()}（UTC），仅含已入库复盘。`] : []),
     ].join("\n"),
   };
 }
